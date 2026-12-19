@@ -9,8 +9,11 @@ const digest = bytes => createHash('sha256').update(bytes).digest('hex');
 const lock = json('tools/teavm-0.16.0.json');
 
 export function checkClasspath(classpath) {
+  for (const [file, expected] of Object.entries(lock.componentClasses)) {
+    assert.equal(digest(read(join('renderer/target/classes', file))), expected, file);
+  }
   const jars = classpath.split(delimiter).filter(path => path.endsWith('.jar')
-    && basename(path) !== 'wasm-counter-1.0.0-SNAPSHOT.jar');
+    && !['wasm-counter-1.0.0-SNAPSHOT.jar', 'wasm-renderer-1.0.0-SNAPSHOT.jar'].includes(basename(path)));
   const actual = jars.map(path => basename(path)).sort();
   assert.deepEqual(actual, Object.keys(lock.dependencies), 'Unexpected browser dependencies');
   for (const path of jars) {
@@ -47,7 +50,7 @@ export function assemble(root = 'src/plugin', compiler = 'compiler/target/compil
     return digest(bytes);
   };
   const manifest = {
-    abi: '1.0', id, version,
+    abi: '1.1', id, version,
     module: add('plugin.wasm', compiler),
     runtime: add('plugin.wasm-runtime.js', compiler),
     assets: {}, imports: ['jwebmp.emit'], capabilities: ['ui.render', 'ui.events']

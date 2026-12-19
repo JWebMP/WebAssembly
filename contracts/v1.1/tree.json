@@ -1,0 +1,122 @@
+{
+  "mount": [
+    {
+      "abi": "1.1",
+      "instance": "00000000000000000000000000000001",
+      "op": "create",
+      "target": "n1",
+      "parent": "root",
+      "tag": "div"
+    },
+    {
+      "abi": "1.1",
+      "instance": "00000000000000000000000000000001",
+      "op": "attr",
+      "target": "n1",
+      "name": "title",
+      "value": "Example"
+    },
+    {
+      "abi": "1.1",
+      "instance": "00000000000000000000000000000001",
+      "op": "style",
+      "target": "n1",
+      "name": "color",
+      "value": "#123456"
+    },
+    {
+      "abi": "1.1",
+      "instance": "00000000000000000000000000000001",
+      "op": "create",
+      "target": "n2",
+      "parent": "n1",
+      "tag": "span"
+    },
+    {
+      "abi": "1.1",
+      "instance": "00000000000000000000000000000001",
+      "op": "text",
+      "target": "n2",
+      "value": "Hello <&> \"世界\" 🌍"
+    },
+    {
+      "abi": "1.1",
+      "instance": "00000000000000000000000000000001",
+      "op": "create",
+      "target": "n3",
+      "parent": "n1",
+      "tag": "ul"
+    },
+    {
+      "abi": "1.1",
+      "instance": "00000000000000000000000000000001",
+      "op": "create",
+      "target": "n4",
+      "parent": "n3",
+      "tag": "li"
+    },
+    {
+      "abi": "1.1",
+      "instance": "00000000000000000000000000000001",
+      "op": "create",
+      "target": "n6",
+      "parent": "n4",
+      "tag": "button"
+    },
+    {
+      "abi": "1.1",
+      "instance": "00000000000000000000000000000001",
+      "op": "text",
+      "target": "n6",
+      "value": "One"
+    },
+    {
+      "abi": "1.1",
+      "instance": "00000000000000000000000000000001",
+      "op": "create",
+      "target": "n5",
+      "parent": "n3",
+      "tag": "li"
+    },
+    {
+      "abi": "1.1",
+      "instance": "00000000000000000000000000000001",
+      "op": "text",
+      "target": "n5",
+      "value": "Two"
+    }
+  ],
+  "update": [
+    {
+      "abi": "1.1",
+      "instance": "00000000000000000000000000000001",
+      "op": "attr",
+      "target": "n1",
+      "name": "title",
+      "value": null
+    },
+    {
+      "abi": "1.1",
+      "instance": "00000000000000000000000000000001",
+      "op": "style",
+      "target": "n1",
+      "name": "color",
+      "value": "#654321"
+    },
+    {
+      "abi": "1.1",
+      "instance": "00000000000000000000000000000001",
+      "op": "text",
+      "target": "n6",
+      "value": "First"
+    },
+    {
+      "abi": "1.1",
+      "instance": "00000000000000000000000000000001",
+      "op": "move",
+      "target": "n5",
+      "parent": "n3",
+      "before": "n4"
+    }
+  ]
+}

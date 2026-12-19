@@ -106,6 +106,16 @@
       "function"
     ],
     [
+      "teavmMath",
+      "floor",
+      "function"
+    ],
+    [
+      "teavmMath",
+      "random",
+      "function"
+    ],
+    [
       "teavmMemory",
       "heapOffset",
       "global"
@@ -155,5 +165,12 @@
       "substring",
       "function"
     ]
-  ]
+  ],
+  "componentClasses": {
+    "com/guicedee/modules/services/jsonrepresentation/JsonRenderException.class": "3eb2675ecc9cbf33607c2ae8d24a99990743b9e0511e6df066257cf10542fb53",
+    "com/jwebmp/core/base/ComponentBase.class": "cab0c524bc40905da2b4b586dc379addabe3b8046e88f2af57e354a24a3c229f",
+    "com/jwebmp/core/base/interfaces/IComponentBase.class": "074cc562beb58b45598789e039cb4f403c0bf3972cf7b8ef8d917ff560a4a6fa",
+    "com/jwebmp/core/base/servlets/enumarations/ComponentTypes.class": "cc8bdf5aeca246ff6e38a5af49520c9e1eb96368e09f0578371d7333404ed1ae",
+    "com/jwebmp/core/utilities/GUIDGenerator.class": "e1a1b2334de240b7488ec7a94176837609f9c359dcd29f961f4bcd9645f251fe"
+  }
 }

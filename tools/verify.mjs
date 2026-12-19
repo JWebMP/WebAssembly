@@ -10,7 +10,7 @@ import { assemble, checkClasspath, checkImports, stage } from './package.mjs';
 
 const out = 'compiler/target/package';
 const contract = name => JSON.parse(readFileSync('contracts/v1/' + name + '.json'));
-const validate = new Ajv().compile(contract('package.schema'));
+const validate = new Ajv().compile(JSON.parse(readFileSync('contracts/v1.1/package.schema.json')));
 const cp = process.argv[2];
 assert(cp, 'Run the Maven verify lifecycle to supply the compiler classpath');
 checkClasspath(cp);
@@ -46,6 +46,9 @@ const types = {'.wasm':'application/wasm', '.js':'text/javascript', '.json':'app
 const server = createServer((request, response) => {
   const path = request.url.slice(1);
   if (!path) return response.writeHead(200, {'Content-Type':'text/html'}).end('<!doctype html><body></body>');
+  if (path === 'tools/dom.mjs') {
+    return response.writeHead(200, {'Content-Type':'text/javascript'}).end(readFileSync('tools/dom.mjs'));
+  }
   if (!files.has(path)) return response.writeHead(404).end();
   response.writeHead(200, {'Content-Type':types[extname(path)]}).end(readFileSync(join(out, path)));
 });
@@ -99,8 +102,12 @@ try {
           } else if (msg.op === 'text') document.querySelector('button').textContent = msg.value;
           else throw Error('unexpected operation');
         };
-        const guest = await TeaVM.wasmGC.load(wasm, {installImports(i) { i.jwebmp = {emit}; }});
-        guest.exports.main([]);
+        window.loadGuest = async emit => {
+          const guest = await TeaVM.wasmGC.load(wasm.slice(0), {installImports(i) { i.jwebmp = {emit}; }});
+          guest.exports.main([]);
+          return guest;
+        };
+        const guest = await window.loadGuest(emit);
         dispatch('mount');
         window.finishTrace = () => {
           for (const op of ['suspend', 'resume', 'dispose']) dispatch(op);
@@ -110,12 +117,88 @@ try {
       await page.getByRole('button', {name:'Count 0'}).click({timeout:5000});
       assert.equal(await page.locator('button').textContent(), 'Count 1');
       assert.deepEqual(await page.evaluate(() => window.finishTrace()), contract('counter.transcript'));
+      const actual = await page.evaluate(exerciseTree);
+      const reference = JSON.parse(readFileSync('guest/target/tree.json'));
+      assert.deepEqual(reference, JSON.parse(readFileSync('contracts/v1.1/tree.json')));
+      assert.deepEqual(actual, reference);
       assert.deepEqual(errors, []);
-      console.log(engine.name(), browser.version(), 'PASS HTTP, SHA-256, mount, click, suspend, resume, dispose');
+      console.log(engine.name(), browser.version(), 'PASS HTTP, SHA-256, mount, click, suspend, resume, dispose, JVM/Wasm tree, focus, DOM denials');
     } finally {
       await browser.close();
     }
   }
 } finally {
   server.close();
+}
+
+// Runs entirely in the browser. Only the Node-side assertion sees the JVM golden.
+async function exerciseTree() {
+  const {createRenderer} = await import('/tools/dom.mjs');
+  const root = document.createElement('section');
+  document.body.append(root);
+  const instance = '00000000000000000000000000000001';
+  const apply = createRenderer(root, instance);
+  const trace = [];
+  const guest = await window.loadGuest(json => {
+    const message = JSON.parse(json);
+    apply(message);
+    trace.push(message);
+  });
+  const dispatch = op => {
+    guest.exports.jwebmpDispatch(JSON.stringify({abi:'1.1', instance, op}));
+    return trace.splice(0);
+  };
+  const check = (condition, reason) => {
+    if (!condition) throw Error(reason);
+  };
+  const mount = dispatch('mount');
+  const [panel, label, list, one, two, button] = ['div', 'span', 'ul', 'li', 'li', 'button']
+    .map((tag, i) => root.querySelector(tag + '[data-key="n' + (i + 1) + '"]'));
+  check(panel === root.firstElementChild && label === panel.firstElementChild &&
+    list === panel.lastElementChild && one === list.firstElementChild &&
+    two === list.lastElementChild && button === one.firstElementChild, 'mount hierarchy');
+  check(label.textContent === 'Hello <&> "世界" 🌍' && !label.childElementCount, 'literal Unicode text');
+  check(button.textContent === 'One' && two.textContent === 'Two', 'initial labels');
+  check(panel.title === 'Example' && panel.style.color === 'rgb(18, 52, 86)', 'initial attributes');
+
+  const untouched = label.firstChild;
+  button.focus();
+  const update = dispatch('update');
+  check(root.firstElementChild === panel && label === panel.firstElementChild &&
+    label.firstChild === untouched && list === panel.lastElementChild, 'untouched node identity');
+  check(list.children.length === 2 && two === list.firstElementChild && one === list.lastElementChild &&
+    button === one.firstElementChild && button.textContent === 'First', 'keyed reorder');
+  check(document.activeElement === button, 'lost focus');
+  check(!panel.hasAttribute('title') && panel.style.color === 'rgb(101, 67, 33)', 'updated attributes');
+
+  // The Java reorder moved the sibling. Also exercise moving the active subtree itself.
+  apply({abi:'1.1', instance, op:'move', target:'n4', parent:'n3', before:'n5'});
+  check(list.firstElementChild === one && document.activeElement === button, 'focus on moved branch');
+  const deny = fields => {
+    const before = document.body.innerHTML;
+    let rejected = false;
+    try {
+      apply({abi:'1.1', instance, target:'n6', ...fields});
+    } catch {
+      rejected = true;
+    }
+    check(rejected && before === document.body.innerHTML, 'unsafe DOM operation: ' + JSON.stringify(fields));
+  };
+  deny({op:'create', target:'n7', tag:'script', parent:'n1'});
+  deny({op:'create', target:'n7', tag:'span', parent:'n6'});
+  deny({op:'attr', name:'href', value:'javascript:alert(1)'});
+  deny({op:'attr', name:'onclick', value:'alert(1)'});
+  deny({op:'style', name:'color', value:'url(https://invalid.example)'});
+  deny({op:'text', target:'root', value:'overwrite'});
+  deny({op:'text', target:'n3', value:'erase children'});
+  deny({op:'text', value:'foreign', instance:'f'.repeat(32)});
+  deny({op:'text', value:'unknown field', extra:true});
+  deny({op:'move', target:'n4', parent:'n3', before:'n2'});
+  document.body.append(one);
+  deny({op:'text', value:'outside root'});
+  check(button.textContent === 'First', 'foreign subtree changed');
+  one.remove();
+  deny({op:'text', value:'detached'});
+  check(button.textContent === 'First', 'detached subtree changed');
+  return {mount, update};
 }
