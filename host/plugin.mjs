@@ -54,7 +54,7 @@ async function load(approval, signal) {
   // Only the two encoder forms used by the build and conformance fixtures are valid.
   requireValid(source === JSON.stringify(descriptor) || source === JSON.stringify(descriptor, null, 2) + '\n');
   requireValid(Object.keys(descriptor).length === 8 && descriptor.id === id && descriptor.version === version &&
-    descriptor.abi === '1.1' && descriptor.module === module && descriptor.runtime === runtime &&
+    descriptor.abi === '1.2' && descriptor.module === module && descriptor.runtime === runtime &&
     JSON.stringify(descriptor.imports) === '["jwebmp.emit"]' &&
     JSON.stringify(descriptor.capabilities) === '["ui.render","ui.events"]' &&
     descriptor.assets && Object.getPrototypeOf(descriptor.assets) === Object.prototype);
@@ -86,6 +86,10 @@ export async function mount(root, approval, {signal, timeoutMs = 10000} = {}) {
     return root.isConnected && root.parentNode === parent &&
       root.childNodes.length === 1 && root.firstChild === container;
   }
+  const queue = [];
+  const observer = new MutationObserver(() => {
+    if (!ownsRoot()) close();
+  });
   let worker, pending, timer, sequence = 0, closed = false;
 
   function close() {
@@ -93,6 +97,8 @@ export async function mount(root, approval, {signal, timeoutMs = 10000} = {}) {
     closed = true;
     clearTimeout(timer);
     signal?.removeEventListener('abort', close);
+    observer.disconnect();
+    queue.length = 0;
     controller.abort();
     worker?.terminate();
     worker = undefined;
@@ -116,6 +122,28 @@ export async function mount(root, approval, {signal, timeoutMs = 10000} = {}) {
     });
   }
 
+  // One outstanding dispatch. Queue input while the worker is applying the previous gesture.
+  function drain() {
+    if (closed || pending || !queue.length) return;
+    const event = queue.shift();
+    send('event', {event}).catch(close);
+  }
+
+  function onEvent(event) {
+    if (closed) return;
+    if (!ownsRoot()) return close();
+    const last = queue[queue.length - 1];
+    // Only adjacent, unsent edits to the very same registration can supersede each other.
+    if (event.type === 'input' && last?.type === 'input' &&
+        last.target === event.target && last.token === event.token) {
+      queue[queue.length - 1] = event;
+    } else {
+      if (queue.length >= 64) return close();
+      queue.push(event);
+    }
+    drain();
+  }
+
   const handle = Object.freeze({
     async update() {
       requireValid(this === handle && !closed && !pending);
@@ -134,7 +162,15 @@ export async function mount(root, approval, {signal, timeoutMs = 10000} = {}) {
     clearTimeout(timer);
     requireValid(!closed && root.isConnected && root.parentNode === parent && !root.childNodes.length);
     root.append(container);
-    apply = createRenderer(container, instance);
+    // Watch only the mount and its ancestors, never the rendered subtree.
+    for (let node = root; node; node = node.parentNode ?? node.host) {
+      observer.observe(node, {childList:true});
+    }
+    apply = createRenderer(container, instance, {
+      abi:'1.2', onEvent, signal:controller.signal,
+      hasPendingInput: (target, token) => queue.some(e =>
+        e.type === 'input' && e.target === target && e.token === token)
+    });
     worker = new Worker(new URL('./worker.js', import.meta.url));
     worker.onerror = event => {
       event.preventDefault();
@@ -153,11 +189,12 @@ export async function mount(root, approval, {signal, timeoutMs = 10000} = {}) {
           requireValid(length <= 32768 && size <= 1024 * 1024);
           apply(JSON.parse(raw));
         }
-        requireValid(sequence !== 1 || root.childElementCount > 0);
+        requireValid(sequence !== 1 || container.childElementCount > 0);
         clearTimeout(timer);
         const {resolve} = pending;
         pending = undefined;
         resolve();
+        drain();
       } catch {
         close();
       }

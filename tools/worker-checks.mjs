@@ -134,6 +134,8 @@ export async function checkWorkers(browser, files) {
         await detached.update();
         const parent = roots[0].parentNode;
         roots[1].append(roots[0]);
+        await Promise.resolve();
+        check(!active.size && !roots[0].hasChildNodes(), 'idle worker survived reparenting');
         await deny(() => detached.update(), 'moved root with empty patch');
         check(!active.size && !roots[0].hasChildNodes(), 'moved root retained state');
         parent.append(roots[0]);
@@ -150,6 +152,9 @@ export async function checkWorkers(browser, files) {
         fresh.dispose();
         check(!active.size && !roots[0].hasChildNodes(), 'recovery leaked resources');
       });
+      await checkInteractions(page);
+      assert.equal(requests.filter(path => path === '/').length, 1, 'interaction reloaded the page');
+      console.log(browser.browserType().name(), 'PASS worker pointer, keyboard, ordered edits, focus, input bounds, remount and isolation');
       assert(!requests.some(path => path.startsWith('/packages/') && /\.m?js$/.test(path)));
       console.log(browser.browserType().name(), 'PASS worker isolation, forged handles, replay, integrity, timeout, abort and recovery');
     };
@@ -189,4 +194,77 @@ async function installHarness(descriptors) {
     return mount(roots[index], descriptors[index], {timeoutMs:5000, ...options});
   }
   window.harness = {roots, active, open, check, deny};
+}
+
+async function checkInteractions(page) {
+  const root = page.locator('main');
+  const input = root.getByRole('textbox', {name:'Name', exact:true});
+  const add = root.getByRole('button', {name:'Add', exact:true});
+  const reverse = root.getByRole('button', {name:'Reverse', exact:true});
+  const original = ['One', 'Two'];
+
+  // Wait for the Java reply, then compare the whole list and both instance states.
+  async function expectFrame(changes, labels, focused) {
+    await root.getByText('Changes ' + changes, {exact:true}).waitFor({timeout:3000});
+    assert.deepEqual(await root.locator('li').allTextContents(), labels);
+    assert.deepEqual(await page.locator('aside li').allTextContents(), original);
+    assert.equal(await page.locator('aside [data-key="n10"]').textContent(), 'Changes 0');
+    if (focused) assert(await focused.evaluate(el => el === document.activeElement), 'focus lost');
+    if (focused === input) assert.equal(await input.inputValue(), '');
+  }
+
+  await page.evaluate(async () => {
+    const h = window.harness;
+    [h.primary, h.other] = await Promise.all([h.open(0), h.open(1)]);
+    h.check(h.active.size === 2, 'interactive workers missing');
+  });
+  await expectFrame(0, original);
+  const literal = '<b title="not markup">世界 & 🌍</b>';
+  await input.fill(literal);
+  await input.press('Enter');
+  await expectFrame(1, [...original, literal], input);
+  assert.equal(await root.locator('li b').count(), 0, 'submitted name interpreted as HTML');
+
+  await input.pressSequentially('Rapid edits');
+  await add.click();
+  const labels = [...original, literal, 'Rapid edits'];
+  await expectFrame(2, labels, input);
+  await reverse.click();
+  await expectFrame(3, [...labels].reverse(), reverse);
+  await reverse.press('Space');
+  await expectFrame(4, labels, reverse);
+
+  await input.fill('Kept');
+  await input.fill('x'.repeat(257));
+  assert.equal(await input.inputValue(), 'Kept', 'oversized input diverged from draft');
+  // Bypass the input listener to exercise submit validation too.
+  await input.evaluate(el => {
+    el.value = '🌍'.repeat(128) + 'x';
+    if (el.value.length !== 257) throw Error('oversized fixture truncated');
+  });
+  await input.press('Enter');
+  await input.fill('Valid');
+  await input.press('Enter');
+  await expectFrame(5, [...labels, 'Valid'], input);
+
+  for (let cycle = 0; cycle < 2; cycle++) {
+    await page.evaluate(async () => {
+      const h = window.harness;
+      const stale = h.roots[0].querySelector('[data-key="n9"]');
+      h.primary.dispose();
+      h.check(!stale.isConnected && h.active.size === 1, 'previous instance still mounted');
+      h.primary = await h.open(0);
+      stale.click();
+      h.check(h.active.size === 2, 'unexpected worker count after remount');
+    });
+    await expectFrame(0, original);
+    await reverse.press('Enter');
+    await expectFrame(1, [...original].reverse(), reverse);
+  }
+  await page.evaluate(() => {
+    const h = window.harness;
+    h.primary.dispose();
+    h.other.dispose();
+    h.check(!h.active.size && h.roots.every(root => !root.hasChildNodes()), 'interactive teardown failed');
+  });
 }

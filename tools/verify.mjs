@@ -12,7 +12,7 @@ import { assemble, checkClasspath, checkImports, stage } from './package.mjs';
 
 const out = 'compiler/target/package';
 const contract = name => JSON.parse(readFileSync('contracts/v1/' + name + '.json'));
-const validate = new Ajv().compile(JSON.parse(readFileSync('contracts/v1.1/package.schema.json')));
+const validate = new Ajv().compile(JSON.parse(readFileSync('contracts/v1.2/package.schema.json')));
 const cp = process.argv[2];
 assert(cp, 'Run the Maven verify lifecycle to supply the compiler classpath');
 checkClasspath(cp);

@@ -40,7 +40,7 @@ function installImports(imports) {
   };
   const defineStaticMethod = jso.defineStaticMethod;
   jso.defineStaticMethod = (target, name, ...args) => {
-    check(name === 'main' || name === 'jwebmpDispatch');
+    check(name === 'main' || name === 'jwebmpDispatch' || name === 'jwebmpEvent');
     return defineStaticMethod(target, name, ...args);
   };
   imports.jwebmp = {emit};
@@ -63,11 +63,20 @@ self.onmessage = async ({data}) => {
       instance = data.instance;
       await start(data);
     } else {
-      check(data.op === 'update' && data.instance === instance);
+      check((data.op === 'update' || data.op === 'event') && data.instance === instance);
     }
     batch = [];
     size = 0;
-    guest.exports.jwebmpDispatch(JSON.stringify({abi:'1.1', instance, op:data.op}));
+    if (data.op === 'event') {
+      const {target, type, token, value} = data.event;
+      check(typeof target === 'string' && /^n[1-9][0-9]{0,5}$/.test(target));
+      check(typeof token === 'string' && /^[1-9][0-9]{0,8}$/.test(token));
+      check(['input','submit','activate'].includes(type) && typeof value === 'string' &&
+        value.length <= 256 && value.isWellFormed() && !/[\r\n]/.test(value));
+      guest.exports.jwebmpEvent(instance, target, type, token, value);
+    } else {
+      guest.exports.jwebmpDispatch(JSON.stringify({abi:'1.2', instance, op:data.op}));
+    }
     self.postMessage({instance, seq:++seq, batch});
     batch = undefined;
     busy = false;

@@ -6,6 +6,7 @@ import org.teavm.jso.core.JSString;
 
 /** Package conformance fixture. The host serialises a validated envelope in canonical order. */
 public final class Counter {
+    private static final Editor EDITOR = new Editor();
     private static final Tree TREE = new Tree();
     private static final Counter APPLICATION = new Counter();
     private static final String PREFIX = "{\"abi\":\"1.0\",\"instance\":\"";
@@ -21,8 +22,21 @@ public final class Counter {
 
     @JSExport
     public static void jwebmpDispatch(String message) {
+        if (message.startsWith("{\"abi\":\"1.2\",")) {
+            publish(EDITOR.dispatch(message));
+            return;
+        }
         String[] operations = message.startsWith("{\"abi\":\"1.1\",")
                 ? TREE.dispatch(message) : APPLICATION.dispatch(message);
+        publish(operations);
+    }
+
+    @JSExport
+    public static void jwebmpEvent(String instance, String target, String type, String token, String value) {
+        publish(EDITOR.event(instance, target, type, token, value));
+    }
+
+    private static void publish(String[] operations) {
         for (String operation : operations) {
             emit(JSString.valueOf(operation));
         }

@@ -11,12 +11,27 @@ public final class Renderer {
     private final String prefix;
     private Map<String, Node> previous = new LinkedHashMap<>();
 
+    private final String instance;
+    private final boolean interactive;
+    private int token;
+    private boolean disposed;
+
     public Renderer(String instance) {
+        this(instance, false);
+    }
+
+    public static Renderer interactive(String instance) {
+        return new Renderer(instance, true);
+    }
+
+    private Renderer(String instance, boolean interactive) {
+        this.instance = instance;
+        this.interactive = interactive;
         if (instance == null || instance.length() != 32) throw new IllegalArgumentException("instance");
         for (int i = 0; i < instance.length(); i++) {
             if ("0123456789abcdef".indexOf(instance.charAt(i)) < 0) throw new IllegalArgumentException("instance");
         }
-        prefix = "{\"abi\":\"1.1\",\"instance\":\"" + instance + "\",\"op\":\"";
+        prefix = "{\"abi\":\"" + (interactive ? "1.2" : "1.1") + "\",\"instance\":\"" + instance + "\",\"op\":\"";
     }
 
     static String key(String id) {
@@ -39,6 +54,34 @@ public final class Renderer {
         return value;
     }
 
+    static boolean validInput(String value) {
+        if (value == null || value.length() > 256 || value.indexOf('\n') >= 0 || value.indexOf('\r') >= 0)
+            return false;
+        try {
+            text(value);
+            return true;
+        } catch (IllegalArgumentException malformed) {
+            return false;
+        }
+    }
+
+    /** Resolve only registrations from the most recent successful frame. */
+    public boolean dispatch(String source, String target, String type, String registration, String value) {
+        if (disposed || !interactive || !instance.equals(source) || !validInput(value)) return false;
+        Node node = previous.get(target);
+        if (node == null || registration == null || !registration.equals(node.tokens.get(type))) return false;
+        if ("activate".equals(type) && !value.isEmpty()) return false;
+        // Acknowledge the browser value without echoing it over a newer keystroke.
+        if ("input".equals(type)) node.inputValue = value;
+        node.handlers.get(type).handle(value);
+        return true;
+    }
+
+    public void dispose() {
+        disposed = true;
+        previous.clear();
+    }
+
     private static String quote(String value) {
         if (value == null) return "null";
         StringBuilder out = new StringBuilder("\"");
@@ -55,6 +98,9 @@ public final class Renderer {
 
     private static final class Node {
         final String id, parent, tag, value;
+        String inputValue;
+        final Map<String, Gesture.Handler> handlers;
+        final Map<String, String> tokens = new LinkedHashMap<>();
         final List<String> children = new ArrayList<>();
         final Map<String, String> attributes, styles;
 
@@ -62,10 +108,14 @@ public final class Renderer {
             this.parent = parent;
             id = key(el.getID());
             tag = switch (el.getComponentType()) {
-                case Div, Span, Button, UnorderedList, ListItem -> el.getComponentType().getComponentTag();
+                case Div, Span, Button, Input, UnorderedList, ListItem -> el.getComponentType().getComponentTag();
                 default -> throw new IllegalArgumentException("unsupported component");
             };
             value = el.getText() == null ? "" : text(el.getText());
+            handlers = new LinkedHashMap<>(el.listeners());
+            inputValue = el.inputValue();
+            if (tag.equals("input") && (!value.isEmpty() || !el.children().isEmpty()))
+                throw new IllegalArgumentException("input cannot contain children");
             attributes = new LinkedHashMap<>(el.attributes());
             styles = new LinkedHashMap<>(el.styles());
             if (!el.children().isEmpty() && (!value.isEmpty() || tag.equals("button") || tag.equals("span")))
@@ -76,6 +126,8 @@ public final class Renderer {
     private String visit(Element element, String parent, int depth, Map<String, Node> nodes) {
         if (depth > 64 || nodes.size() >= 1024) throw new IllegalArgumentException("tree limit");
         Node node = new Node(element, parent);
+        if (!interactive && (node.tag.equals("input") || !node.handlers.isEmpty()))
+            throw new IllegalArgumentException("interactive renderer required");
         if (nodes.put(node.id, node) != null) throw new IllegalArgumentException("duplicate key");
         Node old = previous.get(node.id);
         if (old != null && (!old.parent.equals(parent) || !old.tag.equals(node.tag)))
@@ -98,7 +150,33 @@ public final class Renderer {
         }
     }
 
+    private void listeners(List<String> out, Node node, Node old) {
+        for (String type : node.handlers.keySet()) {
+            String id;
+            if (old != null && node.handlers.get(type) == old.handlers.get(type)) id = old.tokens.get(type);
+            else {
+                if (token >= 999999999) throw new IllegalStateException("registration limit");
+                id = "" + ++token;
+            }
+            node.tokens.put(type, id);
+        }
+        Map<String, String> before = old == null ? Map.of() : old.tokens;
+        for (String type : before.keySet()) {
+            if (!node.tokens.containsKey(type)) out.add(op("listen", node.id) + ",\"type\":" + quote(type) + ",\"token\":null}");
+        }
+        for (String type : node.tokens.keySet()) {
+            String id = node.tokens.get(type);
+            if (!id.equals(before.get(type)))
+                out.add(op("listen", node.id) + ",\"type\":" + quote(type) + ",\"token\":" + quote(id) + "}");
+        }
+    }
+
     public String[] render(Element root) {
+        return render(root, null);
+    }
+
+    public String[] render(Element root, String focus) {
+        if (disposed) throw new IllegalStateException("disposed");
         Map<String, Node> next = new LinkedHashMap<>();
         visit(root, "root", 1, next);
         List<String> out = new ArrayList<>();
@@ -112,6 +190,9 @@ public final class Renderer {
                 out.add(op("create", node.id) + ",\"parent\":" + quote(node.parent) + ",\"tag\":" + quote(node.tag) + "}");
             if (!node.value.equals(old == null ? "" : old.value))
                 out.add(op("text", node.id) + ",\"value\":" + quote(node.value) + "}");
+            if (interactive) listeners(out, node, old);
+            if (node.tag.equals("input") && (old == null || !node.inputValue.equals(old.inputValue)))
+                out.add(op("value", node.id) + ",\"value\":" + quote(node.inputValue) + "}");
             properties(out, node, "attr", old == null ? Map.of() : old.attributes, node.attributes);
             properties(out, node, "style", old == null ? Map.of() : old.styles, node.styles);
         }
@@ -130,6 +211,13 @@ public final class Renderer {
                 order.add(i, id);
             }
         }
+        if (focus != null) {
+            Node node = next.get(focus);
+            if (!interactive || node == null || !(node.tag.equals("input") || node.tag.equals("button")))
+                throw new IllegalArgumentException("focus");
+            out.add(op("focus", focus) + "}");
+        }
+        if (out.size() > 256) throw new IllegalArgumentException("patch limit");
         previous = next;
         return out.toArray(new String[0]);
     }

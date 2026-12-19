@@ -15,7 +15,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class GuestBoundaryTest {
     private static final Set<String> TYPES = Set.of(
             "com/jwebmp/core/base/servlets/enumarations/ComponentTypes", "com/jwebmp/core/base/ComponentBase",
-            "java/lang/Character", "java/lang/NoSuchFieldError", "java/lang/StringBuilder",
+            "java/lang/Enum", "[Lcom/jwebmp/wasm/render/Gesture;", "java/lang/Character", "java/lang/NoSuchFieldError", "java/lang/StringBuilder",
             "java/util/ArrayList", "java/util/Collection", "java/util/Iterator", "java/util/LinkedHashMap",
             "java/util/List", "java/util/Map", "java/util/Objects", "java/util/Set",
             "java/lang/Object", "java/lang/String", "[Ljava/lang/String;",

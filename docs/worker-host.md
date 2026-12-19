@@ -1,4 +1,4 @@
-# Worker host for the 1.1 tree profile
+# Worker host for the 1.2 interactive profile
 
 Use a dedicated worker for each mounted plugin. The host must already trust the approved build and obtain current authority for the actor and installation. The descriptor is a trusted input to the loader. Never accept approval from a URL, a package, a DOM attribute or a guest.
 
@@ -14,7 +14,7 @@ The descriptor contains id, version, manifest, module and runtime. The last thre
 
 ## Trusted inputs
 
-Serve host/plugin.mjs, tools/dom.mjs and the generated compiler/target/host/worker.js as trusted host assets at /host/plugin.mjs, /tools/dom.mjs and /host/worker.js. Never serve the unassembled worker source. The build checks the compiler's runtime digest and incorporates that adapter and the approved import list into the worker independently of the package. The worker verifies actual import names and kinds before running the guest. No package JS is requested on this path. Automatic module loading is disabled. The application can emit rendering messages only. The worker restricts compiler helpers for function construction, property access and class exports to the shapes used by the reviewed fixture.
+Serve host/plugin.mjs, tools/dom.mjs and the generated compiler/target/host/worker.js as trusted host assets at /host/plugin.mjs, /tools/dom.mjs and /host/worker.js. Never serve the unassembled worker source. The build checks the compiler's runtime digest and incorporates that adapter and the approved import list into the worker independently of the package. The worker verifies actual import names and kinds before running the guest. No package JS is requested on this path. Automatic module loading is disabled. The application can emit rendering messages only. See [interactive events](interactive.md) for typed event registration and ordered input delivery. The worker restricts compiler helpers for function construction, property access and class exports to the shapes used by the reviewed fixture.
 
 The conformance server sets the following CSP on the worker response.
 
