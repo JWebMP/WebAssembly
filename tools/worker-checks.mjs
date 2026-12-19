@@ -1,0 +1,192 @@
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { once } from 'node:events';
+import { readFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+
+const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
+const policy = "default-src 'none'; script-src 'self' 'unsafe-eval' 'wasm-unsafe-eval'; connect-src 'none'";
+
+// Only this server can supply host code. The package endpoint deliberately has no script route.
+export async function checkWorkers(browser, files) {
+  const lock = JSON.parse(readFileSync('tools/teavm-0.16.0.json'));
+  const routes = new Map([
+    ['/', ['text/html', '<!doctype html><main></main><aside></aside>']],
+    ['/host/worker.js', ['text/javascript', readFileSync('compiler/target/host/worker.js')]],
+    ['/host/plugin.mjs', ['text/javascript', readFileSync('host/plugin.mjs')]],
+    ['/tools/dom.mjs', ['text/javascript', readFileSync('tools/dom.mjs')]]
+  ]);
+  const descriptors = ['example.one', 'example.two'].map(id => {
+    const manifest = {...JSON.parse(files.get('package.json')), id};
+    const bytes = Buffer.from(JSON.stringify(manifest));
+    const base = '/packages/' + id + '/';
+    routes.set(base + 'package.json', ['application/json', bytes]);
+    routes.set(base + 'plugin.wasm', ['application/wasm', files.get('plugin.wasm')]);
+    routes.set(base + 'assets/en.json', ['application/json', files.get('assets/en.json')]);
+    return {id, version:manifest.version, manifest:sha256(bytes), module:manifest.module,
+      runtime:lock.runtime};
+  });
+
+  // A digest-approved fixture with a different import must still fail inside the worker.
+  const foreign = Buffer.from(files.get('plugin.wasm'));
+  const offset = foreign.indexOf(Buffer.from('jwebmp'));
+  assert(offset >= 0);
+  foreign.write('window', offset);
+  assert(WebAssembly.Module.imports(new WebAssembly.Module(foreign)).some(i => i.module === 'window'));
+  const id = 'example.foreign';
+  const changed = {...JSON.parse(files.get('package.json')), id, module:sha256(foreign)};
+  const bytes = Buffer.from(JSON.stringify(changed));
+  routes.set('/packages/' + id + '/package.json', ['application/json', bytes]);
+  routes.set('/packages/' + id + '/plugin.wasm', ['application/wasm', foreign]);
+  routes.set('/packages/' + id + '/assets/en.json', ['application/json', files.get('assets/en.json')]);
+  const requests = [];
+  const server = createServer((req, res) => {
+    requests.push(req.url);
+    const route = routes.get(req.url);
+    res.setHeader('Cache-Control', 'no-store');
+    if (req.url === '/host/worker.js') res.setHeader('Content-Security-Policy', policy);
+    if (!route) return res.writeHead(404).end();
+    res.writeHead(200, {'Content-Type':route[0]}).end(route[1]);
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const page = await browser.newPage();
+  const origin = 'http://127.0.0.1:' + server.address().port;
+  let timer;
+  try {
+    await page.goto(origin, {timeout:5000});
+    const exercise = async () => {
+      await page.evaluate(installHarness, descriptors);
+      assert(!requests.some(path => path.startsWith('/packages/')), 'premature package download');
+      await page.evaluate(async () => {
+        const {roots:[one, two], open, check, deny, active} = window.harness;
+        const [a, b] = await Promise.all([open(0), open(1)]);
+        check(active.size === 2, 'expected two workers');
+        const label = root => root.querySelector('button')?.textContent;
+        check(label(one) === 'One' && label(two) === 'One', 'mount');
+        const update = a.update;
+        await deny(() => update.call({}), 'forged receiver');
+        await deny(() => update.call(b), 'foreign receiver');
+        await a.update();
+        check(label(one) === 'First' && label(two) === 'One', 'isolated update');
+        a.dispose();
+        check(active.size === 1 && !one.hasChildNodes(), 'first worker still active');
+        await deny(() => a.update(), 'revoked update');
+        await b.update();
+        check(label(two) === 'First' && !one.hasChildNodes(), 'survivor did not update');
+        b.dispose();
+        check(!active.size && !two.hasChildNodes(), 'second worker still active');
+      });
+      for (const descriptor of descriptors) {
+        const trace = requests.filter(path => path.startsWith('/packages/' + descriptor.id + '/'));
+        assert.deepEqual(trace.sort(), ['assets/en.json', 'package.json', 'plugin.wasm']
+          .map(name => '/packages/' + descriptor.id + '/' + name));
+        console.log(browser.browserType().name(), descriptor.id, 'module', descriptor.module,
+          'imports', lock.imports.length, 'requests', trace.join(', '));
+      }
+      assert.equal(requests.filter(path => path === '/host/worker.js').length, 2);
+
+      await page.evaluate(async approval => {
+        const {roots, check, deny, active} = window.harness;
+        const {mount} = await import('/host/plugin.mjs');
+        await deny(() => mount(roots[0], approval), 'browser import');
+        check(!active.size && !roots[0].hasChildNodes(), 'rejected import leaked a worker');
+      }, {id, version:changed.version, module:changed.module, runtime:lock.runtime, manifest:sha256(bytes)});
+      assert.equal(requests.filter(path => path === '/host/worker.js').length, 3);
+      const failures = [
+        ['/packages/example.one/package.json', ['application/json', '{}']],
+        ['/packages/example.one/plugin.wasm', ['application/wasm', Buffer.from('wrong module')]],
+        ['/packages/example.one/assets/en.json', null],
+        ['/host/worker.js', ['text/javascript', "throw Error('controlled worker failure')"]],
+        ['/host/worker.js', ['text/javascript', "self.postMessage({op:'bogus'})"]],
+        ['/host/worker.js', ['text/javascript',
+          'onmessage = ({data}) => postMessage({instance:data.instance,seq:data.seq-1,batch:[]})']],
+        ['/host/worker.js', ['text/javascript',
+          'onmessage = ({data}) => postMessage({instance:data.instance,seq:data.seq,batch:Array(257).fill("{}")})']],
+        ['/host/worker.js', ['text/javascript', 'while (true) {}']]
+      ];
+      for (const [path, replacement] of failures) {
+        const original = routes.get(path);
+        routes.set(path, replacement);
+        const start = requests.length;
+        const stalled = replacement?.[1] === 'while (true) {}';
+        const elapsed = await page.evaluate(async timeoutMs => {
+          const {deny, open, active, roots, check} = window.harness;
+          const start = performance.now();
+          await deny(() => open(0, {timeoutMs}), 'bad mount');
+          check(!active.size && !roots[0].hasChildNodes(), 'failed mount leaked resources');
+          return performance.now() - start;
+        }, stalled ? 300 : 2000);
+        assert(requests.slice(start).includes(path), 'fault not exercised: ' + path);
+        if (stalled) assert(elapsed >= 250 && elapsed < 3000, 'worker deadline: ' + elapsed);
+        routes.set(path, original);
+      }
+
+      await page.evaluate(async () => {
+        const {roots, open, check, deny, active} = window.harness;
+        const sentinel = document.createElement('span');
+        const duringLoad = open(0);
+        roots[0].append(sentinel);
+        await deny(() => duringLoad, 'host claimed pending root');
+        check(roots[0].firstChild === sentinel && !active.size, 'unrelated host content cleared');
+        sentinel.remove();
+        const detached = await open(0);
+        await detached.update();
+        const parent = roots[0].parentNode;
+        roots[1].append(roots[0]);
+        await deny(() => detached.update(), 'moved root with empty patch');
+        check(!active.size && !roots[0].hasChildNodes(), 'moved root retained state');
+        parent.append(roots[0]);
+        const controller = new AbortController();
+        const recovered = await open(0, {signal:controller.signal});
+        await recovered.update();
+        check(roots[0].querySelector('button')?.textContent === 'First', 'recovery');
+        controller.abort();
+        await deny(() => recovered.update(), 'aborted update');
+        await deny(() => open(0, {signal:controller.signal}), 'aborted mount');
+        const fresh = await open(0);
+        await deny(() => recovered.update(), 'replay after remount');
+        check(roots[0].querySelector('button')?.textContent === 'One', 'stale update changed fresh instance');
+        fresh.dispose();
+        check(!active.size && !roots[0].hasChildNodes(), 'recovery leaked resources');
+      });
+      assert(!requests.some(path => path.startsWith('/packages/') && /\.m?js$/.test(path)));
+      console.log(browser.browserType().name(), 'PASS worker isolation, forged handles, replay, integrity, timeout, abort and recovery');
+    };
+    await Promise.race([exercise(), new Promise((_, reject) => {
+      timer = setTimeout(() => reject(Error('worker checks exceeded 30s')), 30000);
+    })]);
+  } finally {
+    clearTimeout(timer);
+    await page.close();
+    server.close();
+  }
+}
+
+async function installHarness(descriptors) {
+  // Count explicit terminations, including workers whose bootstrap failed before mount resolved.
+  const active = new Set();
+  window.Worker = class extends Worker {
+    constructor(...args) {
+      super(...args);
+      active.add(this);
+    }
+    terminate() {
+      super.terminate();
+      active.delete(this);
+    }
+  };
+  const {mount} = await import('/host/plugin.mjs');
+  const roots = [document.querySelector('main'), document.querySelector('aside')];
+  function check(condition, message) {
+    if (!condition) throw Error(message);
+  }
+  async function deny(operation, label) {
+    try { await operation(); } catch { return; }
+    throw Error('unexpected success: ' + label);
+  }
+  function open(index, options = {}) {
+    return mount(roots[index], descriptors[index], {timeoutMs:5000, ...options});
+  }
+  window.harness = {roots, active, open, check, deny};
+}

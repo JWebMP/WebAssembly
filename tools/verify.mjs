@@ -6,6 +6,8 @@ import { cpSync, mkdtempSync, readFileSync, unlinkSync, writeFileSync } from 'no
 import { delimiter, extname, join } from 'node:path';
 import { chromium, firefox } from 'playwright';
 import Ajv from 'ajv/dist/2020.js';
+import { buildHost } from './build-host.mjs';
+import { checkWorkers } from './worker-checks.mjs';
 import { assemble, checkClasspath, checkImports, stage } from './package.mjs';
 
 const out = 'compiler/target/package';
@@ -18,6 +20,7 @@ const files = assemble();
 const manifest = JSON.parse(files.get('package.json'));
 assert(validate(manifest), JSON.stringify(validate.errors));
 stage(files, out);
+buildHost();
 
 // Exercise the same admission checks on isolated copies, never mutate the staged package.
 for (const jar of ['angular.jar', 'vertx-core.jar']) {
@@ -123,6 +126,7 @@ try {
       assert.deepEqual(actual, reference);
       assert.deepEqual(errors, []);
       console.log(engine.name(), browser.version(), 'PASS HTTP, SHA-256, mount, click, suspend, resume, dispose, JVM/Wasm tree, focus, DOM denials');
+      await checkWorkers(browser, files);
     } finally {
       await browser.close();
     }

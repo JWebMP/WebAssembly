@@ -1,0 +1,78 @@
+'use strict';
+
+// Dedicated classic worker. Only the host can send the initial verified buffers.
+const encoder = new TextEncoder();
+let guest, instance, seq = 0, busy = false, batch, size;
+
+function check(ok) {
+  if (!ok) throw new Error('Worker protocol violation');
+}
+
+function emit(raw) {
+  check(batch && batch.length < 256 && typeof raw === 'string' && raw.length <= 32768);
+  const bytes = encoder.encode(raw).length;
+  size += bytes;
+  check(bytes <= 32768 && size <= 1024 * 1024);
+  batch.push(raw);
+}
+
+function installImports(imports) {
+  // The reviewed ABI only needs a string identity converter and array length.
+  // Never compile guest-provided function bodies or resolve arbitrary properties.
+  const jso = imports.teavmJso;
+  const identity = value => value;
+  jso.createFunction1 = (name, body) => {
+    check(name === 'str' && body === 'return str;');
+    return identity;
+  };
+  jso.callFunction1 = (fn, value) => {
+    check(fn === identity && typeof value === 'string');
+    return value;
+  };
+  jso.getProperty = (object, name) => {
+    check(name === 'length' && Array.isArray(object));
+    return object.length;
+  };
+  const createClass = jso.createClass;
+  jso.createClass = (name, ...args) => {
+    check(name === null || name === 'Counter');
+    return createClass(name, ...args);
+  };
+  const defineStaticMethod = jso.defineStaticMethod;
+  jso.defineStaticMethod = (target, name, ...args) => {
+    check(name === 'main' || name === 'jwebmpDispatch');
+    return defineStaticMethod(target, name, ...args);
+  };
+  imports.jwebmp = {emit};
+}
+
+async function start({wasm}) {
+  const module = await WebAssembly.compile(wasm);
+  const actual = WebAssembly.Module.imports(module).map(({module, name, kind}) => [module, name, kind]).sort();
+  check(JSON.stringify(actual) === JSON.stringify(approvedImports));
+  guest = await TeaVM.wasmGC.load(wasm, {installImports, noAutoImports:true});
+  guest.exports.main([]);
+}
+
+self.onmessage = async ({data}) => {
+  try {
+    check(!busy && data.seq === seq + 1);
+    busy = true;
+    if (seq === 0) {
+      check(data.op === 'mount' && /^[a-f0-9]{32}$/.test(data.instance));
+      instance = data.instance;
+      await start(data);
+    } else {
+      check(data.op === 'update' && data.instance === instance);
+    }
+    batch = [];
+    size = 0;
+    guest.exports.jwebmpDispatch(JSON.stringify({abi:'1.1', instance, op:data.op}));
+    self.postMessage({instance, seq:++seq, batch});
+    batch = undefined;
+    busy = false;
+  } catch {
+    self.postMessage({error:'failed'});
+    self.close();
+  }
+};
