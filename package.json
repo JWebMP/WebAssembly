@@ -1,1 +1,1 @@
-{"name":"jwebmp-wasm-checks","private":true,"type":"module","devDependencies":{"ajv":"8.17.1","playwright":"1.65.2"}}
+{"name":"jwebmp-wasm-checks","private":true,"type":"module","devDependencies":{"@awesome.me/webawesome":"3.16.0","ajv":"8.17.1","playwright":"1.65.2"}}

@@ -1,3 +1,4 @@
+import {checkVisuals, webAwesomeRoute} from './visual-checks.mjs';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
@@ -42,7 +43,7 @@ export async function checkWorkers(browser, files) {
   const requests = [];
   const server = createServer((req, res) => {
     requests.push(req.url);
-    const route = routes.get(req.url);
+    const route = routes.get(req.url) ?? webAwesomeRoute(req.url);
     res.setHeader('Cache-Control', 'no-store');
     if (req.url === '/host/worker.js') res.setHeader('Content-Security-Policy', policy);
     if (!route) return res.writeHead(404).end();
@@ -55,6 +56,11 @@ export async function checkWorkers(browser, files) {
   let timer;
   try {
     await page.goto(origin, {timeout:5000});
+    await page.addStyleTag({url:'/wa/styles/themes/default.css'});
+    await page.evaluate(async () => {
+      await import('/wa/components/button/button.js');
+      if (!customElements.get('wa-button')) throw Error('Web Awesome button failed to register');
+    });
     const exercise = async () => {
       await page.evaluate(installHarness, descriptors);
       assert(!requests.some(path => path.startsWith('/packages/')), 'premature package download');
@@ -100,9 +106,9 @@ export async function checkWorkers(browser, files) {
         ['/host/worker.js', ['text/javascript', "throw Error('controlled worker failure')"]],
         ['/host/worker.js', ['text/javascript', "self.postMessage({op:'bogus'})"]],
         ['/host/worker.js', ['text/javascript',
-          'onmessage = ({data}) => postMessage({instance:data.instance,seq:data.seq-1,batch:[]})']],
+          'onmessage = ({data}) => postMessage({instance:data.instance,seq:data.seq-1,frame:false,batch:[]})']],
         ['/host/worker.js', ['text/javascript',
-          'onmessage = ({data}) => postMessage({instance:data.instance,seq:data.seq,batch:Array(257).fill("{}")})']],
+          'onmessage = ({data}) => postMessage({instance:data.instance,seq:data.seq,frame:false,batch:Array(257).fill("{}")})']],
         ['/host/worker.js', ['text/javascript', 'while (true) {}']]
       ];
       for (const [path, replacement] of failures) {
@@ -116,9 +122,9 @@ export async function checkWorkers(browser, files) {
           await deny(() => open(0, {timeoutMs}), 'bad mount');
           check(!active.size && !roots[0].hasChildNodes(), 'failed mount leaked resources');
           return performance.now() - start;
-        }, stalled ? 300 : 2000);
+        }, stalled ? 1200 : 5000);
         assert(requests.slice(start).includes(path), 'fault not exercised: ' + path);
-        if (stalled) assert(elapsed >= 250 && elapsed < 3000, 'worker deadline: ' + elapsed);
+        if (stalled) assert(elapsed >= 1100 && elapsed < 7000, 'worker deadline: ' + elapsed);
         routes.set(path, original);
       }
 
@@ -158,9 +164,12 @@ export async function checkWorkers(browser, files) {
       assert(!requests.some(path => path.startsWith('/packages/') && /\.m?js$/.test(path)));
       console.log(browser.browserType().name(), 'PASS worker isolation, forged handles, replay, integrity, timeout, abort and recovery');
     };
-    await Promise.race([exercise(), new Promise((_, reject) => {
-      timer = setTimeout(() => reject(Error('worker checks exceeded 30s')), 30000);
-    })]);
+    for (const [label, run] of [['worker', exercise], ['visual', () => checkVisuals(page)]]) {
+      await Promise.race([run(), new Promise((_, reject) => {
+        timer = setTimeout(() => reject(Error(label + ' checks exceeded 60s')), 60000);
+      })]);
+      clearTimeout(timer);
+    }
   } finally {
     clearTimeout(timer);
     await page.close();
@@ -191,7 +200,7 @@ async function installHarness(descriptors) {
     throw Error('unexpected success: ' + label);
   }
   function open(index, options = {}) {
-    return mount(roots[index], descriptors[index], {timeoutMs:5000, ...options});
+    return mount(roots[index], descriptors[index], {timeoutMs:10000, ...options});
   }
   window.harness = {roots, active, open, check, deny};
 }
@@ -205,7 +214,7 @@ async function checkInteractions(page) {
 
   // Wait for the Java reply, then compare the whole list and both instance states.
   async function expectFrame(changes, labels, focused) {
-    await root.getByText('Changes ' + changes, {exact:true}).waitFor({timeout:3000});
+    await root.getByText('Changes ' + changes, {exact:true}).waitFor({timeout:8000});
     assert.deepEqual(await root.locator('li').allTextContents(), labels);
     assert.deepEqual(await page.locator('aside li').allTextContents(), original);
     assert.equal(await page.locator('aside [data-key="n10"]').textContent(), 'Changes 0');

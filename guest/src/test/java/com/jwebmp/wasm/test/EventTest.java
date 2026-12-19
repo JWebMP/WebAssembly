@@ -78,7 +78,7 @@ class EventTest {
     @Test
     void editSubmitAndReverseProduceBoundedPatches() {
         Editor editor = new Editor();
-        editor.dispatch("{\"abi\":\"1.2\",\"instance\":\"" + ID + "\",\"op\":\"mount\"}");
+        editor.dispatch("{\"abi\":\"1.3\",\"instance\":\"" + ID + "\",\"op\":\"mount\"}");
         assertEquals(0, editor.event(ID, "n7", "input", "1", "Ada").length);
         String[] add = editor.event(ID, "n8", "activate", "3", "");
         assertEquals(5, add.length);

@@ -31,7 +31,7 @@ public final class Renderer {
         for (int i = 0; i < instance.length(); i++) {
             if ("0123456789abcdef".indexOf(instance.charAt(i)) < 0) throw new IllegalArgumentException("instance");
         }
-        prefix = "{\"abi\":\"" + (interactive ? "1.2" : "1.1") + "\",\"instance\":\"" + instance + "\",\"op\":\"";
+        prefix = "{\"abi\":\"" + (interactive ? "1.3" : "1.1") + "\",\"instance\":\"" + instance + "\",\"op\":\"";
     }
 
     static String key(String id) {
@@ -97,7 +97,7 @@ public final class Renderer {
     }
 
     private static final class Node {
-        final String id, parent, tag, value;
+        final String id, parent, tag, value, variant;
         String inputValue;
         final Map<String, Gesture.Handler> handlers;
         final Map<String, String> tokens = new LinkedHashMap<>();
@@ -107,7 +107,10 @@ public final class Renderer {
         Node(Element el, String parent) {
             this.parent = parent;
             id = key(el.getID());
-            tag = switch (el.getComponentType()) {
+            variant = el.variant();
+            if (el.svgTag() != null) tag = el.svgTag().wire;
+            else if (variant != null) tag = "wa-button";
+            else tag = switch (el.getComponentType()) {
                 case Div, Span, Button, Input, UnorderedList, ListItem -> el.getComponentType().getComponentTag();
                 default -> throw new IllegalArgumentException("unsupported component");
             };
@@ -118,7 +121,10 @@ public final class Renderer {
                 throw new IllegalArgumentException("input cannot contain children");
             attributes = new LinkedHashMap<>(el.attributes());
             styles = new LinkedHashMap<>(el.styles());
-            if (!el.children().isEmpty() && (!value.isEmpty() || tag.equals("button") || tag.equals("span")))
+            if (el.svgTag() != null && el.svgTag() != Element.SvgTag.TEXT && !value.isEmpty())
+                throw new IllegalArgumentException("SVG text outside text element");
+            if (!el.children().isEmpty() && (!value.isEmpty() || !(tag.equals("div") || tag.equals("ul")
+                    || tag.equals("li") || tag.equals("svg") || tag.equals("g"))))
                 throw new IllegalArgumentException("invalid children");
         }
     }
@@ -126,7 +132,12 @@ public final class Renderer {
     private String visit(Element element, String parent, int depth, Map<String, Node> nodes) {
         if (depth > 64 || nodes.size() >= 1024) throw new IllegalArgumentException("tree limit");
         Node node = new Node(element, parent);
-        if (!interactive && (node.tag.equals("input") || !node.handlers.isEmpty()))
+        Node owner = nodes.get(parent);
+        boolean svgParent = owner != null && (owner.tag.equals("svg") || owner.tag.equals("g"));
+        boolean svgChild = element.svgTag() != null && element.svgTag() != Element.SvgTag.SVG;
+        if (svgParent != svgChild) throw new IllegalArgumentException("invalid SVG parent");
+        if (!interactive && (node.tag.equals("input") || !node.handlers.isEmpty() || node.variant != null
+                || element.svgTag() != null || node.attributes.containsKey("dir")))
             throw new IllegalArgumentException("interactive renderer required");
         if (nodes.put(node.id, node) != null) throw new IllegalArgumentException("duplicate key");
         Node old = previous.get(node.id);
@@ -190,6 +201,8 @@ public final class Renderer {
                 out.add(op("create", node.id) + ",\"parent\":" + quote(node.parent) + ",\"tag\":" + quote(node.tag) + "}");
             if (!node.value.equals(old == null ? "" : old.value))
                 out.add(op("text", node.id) + ",\"value\":" + quote(node.value) + "}");
+            if (node.variant != null && (old == null || !node.variant.equals(old.variant)))
+                out.add(op("prop", node.id) + ",\"name\":\"variant\",\"value\":" + quote(node.variant) + "}");
             if (interactive) listeners(out, node, old);
             if (node.tag.equals("input") && (old == null || !node.inputValue.equals(old.inputValue)))
                 out.add(op("value", node.id) + ",\"value\":" + quote(node.inputValue) + "}");
@@ -213,7 +226,7 @@ public final class Renderer {
         }
         if (focus != null) {
             Node node = next.get(focus);
-            if (!interactive || node == null || !(node.tag.equals("input") || node.tag.equals("button")))
+            if (!interactive || node == null || !(node.tag.equals("input") || node.tag.equals("button") || node.variant != null))
                 throw new IllegalArgumentException("focus");
             out.add(op("focus", focus) + "}");
         }

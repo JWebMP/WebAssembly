@@ -1,6 +1,6 @@
-# Interactive browser profile 1.2
+# Interactive browser profile 1.3
 
-The [package schema](../contracts/v1.2/package.schema.json) selects the interactive profile. The worker accepts this profile only. The direct browser checks exercise the earlier 1.0 counter and 1.1 tree fixtures in separate instances. The worker uses the same pinned TeaVM runtime and import list. Interaction adds one exported Java entry point, jwebmpEvent, without adding a browser import.
+The [package schema](../contracts/v1.3/package.schema.json) selects the interactive profile. The worker accepts this profile only. The direct browser checks exercise the earlier 1.0 counter and 1.1 tree fixtures in separate instances. The worker uses the same pinned TeaVM runtime and import list. Java receives gestures via jwebmpEvent. The [visual profile](visual.md) describes environment samples and frame requests. Neither requires new browser imports.
 
 ## Authoring
 

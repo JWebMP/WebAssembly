@@ -11,8 +11,9 @@ import static com.jwebmp.core.base.servlets.enumarations.ComponentTypes.*;
 
 /** The same handlers run in JVM tests and in a single Wasm worker. */
 public final class Editor {
-    private static final String PREFIX = "{\"abi\":\"1.2\",\"instance\":\"";
+    private static final String PREFIX = "{\"abi\":\"1.3\",\"instance\":\"";
     private final List<Element> rows = new ArrayList<>();
+    private final Dial dial = new Dial();
     private final Edit edit = new Edit();
     private final Submit submit = new Submit();
     private final Add add = new Add();
@@ -23,6 +24,14 @@ public final class Editor {
     private String draft = "";
     private String focus;
     private int changes;
+
+    public void environment(int now, boolean reducedMotion, String direction) {
+        dial.environment(now, reducedMotion, direction);
+    }
+
+    public boolean needsFrame() {
+        return dial.running();
+    }
 
     public String[] dispatch(String message) {
         if (renderer == null) {
@@ -36,6 +45,9 @@ public final class Editor {
             rows.add(new Element(ListItem, "n5").setText("Two"));
         } else if (message.equals(header + "update\"}")) {
             first.setText("First");
+        } else if (message.equals(header + "frame\"}")) {
+            if (!dial.running()) return new String[0];
+            dial.advance();
         } else {
             throw new IllegalArgumentException();
         }
@@ -56,7 +68,8 @@ public final class Editor {
                         .on(Gesture.INPUT, edit).on(Gesture.SUBMIT, submit))
                 .add(new Element(Button, "n8").setText("Add").on(Gesture.ACTIVATE, add))
                 .add(new Element(Button, "n9").setText("Reverse").on(Gesture.ACTIVATE, reverse))
-                .add(new Element(Span, "n10").setText("Changes " + changes));
+                .add(new Element(Span, "n10").setText("Changes " + changes))
+                .add(dial.view());
         String[] operations = renderer.render(panel, focus);
         focus = null;
         return operations;

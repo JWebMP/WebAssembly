@@ -22,7 +22,7 @@ public final class Counter {
 
     @JSExport
     public static void jwebmpDispatch(String message) {
-        if (message.startsWith("{\"abi\":\"1.2\",")) {
+        if (message.startsWith("{\"abi\":\"1.3\",")) {
             publish(EDITOR.dispatch(message));
             return;
         }
@@ -34,6 +34,16 @@ public final class Counter {
     @JSExport
     public static void jwebmpEvent(String instance, String target, String type, String token, String value) {
         publish(EDITOR.event(instance, target, type, token, value));
+    }
+
+    @JSExport
+    public static void jwebmpEnvironment(int timestamp, int reducedMotion, String direction) {
+        EDITOR.environment(timestamp, reducedMotion != 0, direction);
+    }
+
+    @JSExport
+    public static int jwebmpNeedsFrame() {
+        return EDITOR.needsFrame() ? 1 : 0;
     }
 
     private static void publish(String[] operations) {

@@ -9,11 +9,42 @@ const fields = new Map([
 const interactive = new Map([...fields,
   ['listen', ['type', 'token']],
   ['value', ['value']],
-  ['focus', []]
+  ['focus', []],
+  ['prop', ['name', 'value']]
 ]);
 const inputEvents = new Map([['input', 'input'], ['submit', 'keydown']]);
 const tags = new Set(['div', 'span', 'button', 'ul', 'li']);
 const attributes = new Set(['title', 'aria-label']);
+const buttons = new Set(['button', 'wa-button']);
+const svgNS = 'http://www.w3.org/2000/svg';
+const svgChildren = new Set(['g', 'circle', 'line', 'text']);
+const coordinates = new Map([
+  ['circle', ['cx', 'cy', 'r']],
+  ['line', ['x1', 'x2', 'y1', 'y2', 'stroke-width']],
+  ['text', ['x', 'y']]
+]);
+const hexColor = /^#[0-9a-fA-F]{6}$/;
+
+// Null removes a permitted attribute. Never pass a free-form URL, CSS or transform to SVG.
+function svgAttribute(tag, name, value) {
+  if (name === 'fill' || name === 'stroke') {
+    return value === null || value === 'none' || value === 'currentColor' || hexColor.test(value);
+  }
+  if (coordinates.get(tag)?.includes(name)) {
+    return value === null || /^(?:0|[1-9][0-9]?|100)$/.test(value);
+  }
+  if (tag === 'svg') {
+    if (name === 'viewBox') return value === null || value === '0 0 100 100';
+    if (name === 'role') return value === null || value === 'img';
+    return name === 'aria-label';
+  }
+  if (tag === 'g' && name === 'transform') {
+    if (value === null) return true;
+    const match = /^rotate\((0|[1-9][0-9]{0,2}) 50 50\)$/.exec(value);
+    return match && Number(match[1]) <= 360;
+  }
+  return tag === 'text' && name === 'text-anchor' && (value === null || value === 'middle');
+}
 
 function check(condition) {
   if (!condition) throw new Error('Invalid render operation');
@@ -30,12 +61,13 @@ function validValue(value) {
 
 /** Bind to one host-provided mount. Never resolve a guest key through a DOM selector. */
 export function createRenderer(root, instance, {abi = '1.1', onEvent, signal, hasPendingInput} = {}) {
-  check((abi === '1.1' || abi === '1.2') && !signal?.aborted);
-  const operations = abi === '1.2' ? interactive : fields;
+  check((abi === '1.1' || abi === '1.3') && !signal?.aborted);
+  const operations = abi === '1.3' ? interactive : fields;
   check(typeof instance === 'string' && /^[a-f0-9]{32}$/.test(instance));
   check(root.isConnected && root.childNodes.length === 0);
   const document = root.ownerDocument;
   const mount = root.parentNode;
+  let focusRequest;
   const nodes = new Map([['root', {element: root}]]);
 
   function mounted() {
@@ -68,7 +100,7 @@ export function createRenderer(root, instance, {abi = '1.1', onEvent, signal, ha
   function listen(record, {target, type, token}) {
     const {element} = record;
     const event = element.localName === 'input' ? inputEvents.get(type) :
-      element.localName === 'button' && type === 'activate' ? 'click' : null;
+      buttons.has(element.localName) && type === 'activate' ? 'click' : null;
     check(event && typeof onEvent === 'function');
     check(token === null || (typeof token === 'string' && /^[1-9][0-9]{0,8}$/.test(token)));
     const listeners = record.listeners ??= new Map();
@@ -115,11 +147,19 @@ export function createRenderer(root, instance, {abi = '1.1', onEvent, signal, ha
 
     if (op === 'create') {
       check(!nodes.has(target) && nodes.size <= 1024);
-      check(tags.has(msg.tag) || (abi === '1.2' && msg.tag === 'input'));
       const parent = lookup(msg.parent);
-      check(!['span', 'button', 'input'].includes(parent.element.localName));
-      check(![...parent.element.childNodes].some(node => node.nodeType === 3));
-      const element = document.createElement(msg.tag);
+      const container = parent.element;
+      const insideSvg = container.namespaceURI === svgNS;
+      if (insideSvg) {
+        check(abi === '1.3' && ['svg', 'g'].includes(container.localName) && svgChildren.has(msg.tag));
+      } else {
+        check(!['span', 'button', 'wa-button', 'input'].includes(container.localName));
+        check(tags.has(msg.tag) || (abi === '1.3' && ['input', 'wa-button', 'svg'].includes(msg.tag)));
+      }
+      check(![...container.childNodes].some(node => node.nodeType === 3));
+      if (msg.tag === 'wa-button') check(document.defaultView.customElements.get('wa-button'));
+      const element = insideSvg || msg.tag === 'svg' ?
+        document.createElementNS(svgNS, msg.tag) : document.createElement(msg.tag);
       if (msg.tag === 'button') element.type = 'button';
       if (msg.tag === 'input') element.type = 'text';
       element.dataset.key = target;
@@ -134,6 +174,11 @@ export function createRenderer(root, instance, {abi = '1.1', onEvent, signal, ha
       case 'listen':
         listen(record, msg);
         break;
+      case 'prop':
+        check(element.localName === 'wa-button' && name === 'variant');
+        check(value === null || value === 'brand' || value === 'neutral');
+        element.variant = value ?? 'neutral';
+        break;
       case 'value':
         check(element.localName === 'input' && validValue(value));
         // Check scope, type and value before considering the browser's newer draft.
@@ -142,28 +187,41 @@ export function createRenderer(root, instance, {abi = '1.1', onEvent, signal, ha
         if (element.value !== value) element.value = value;
         break;
       case 'focus':
-        check(element.localName === 'input' || element.localName === 'button');
-        element.focus({preventScroll: true});
+        check(element.localName === 'input' || buttons.has(element.localName));
+        focusRequest = record;
+        if (element.localName === 'wa-button') {
+          // A newly connected Web Awesome button has no inner control until its first render.
+          element.updateComplete.then(() => {
+            if (focusRequest === record && mounted() && nodes.get(target) === record && attached(record)) {
+              element.focus({preventScroll: true});
+            }
+          });
+        } else element.focus({preventScroll: true});
         break;
       case 'text':
         check(element.localName !== 'input');
+        check(element.namespaceURI !== svgNS || element.localName === 'text');
         checkText(value);
         check(!element.childElementCount);
         element.textContent = value;
         break;
       case 'attr':
-        check(attributes.has(name));
-        if (value === null) element.removeAttribute(name);
-        else {
-          checkText(value);
-          element.setAttribute(name, value);
+        if (value !== null) checkText(value);
+        if (element.namespaceURI === svgNS) {
+          check(svgAttribute(element.localName, name, value));
+        } else if (abi === '1.3' && element.localName === 'div' && name === 'dir') {
+          check(value === null || value === 'rtl' || value === 'ltr');
+        } else {
+          check(attributes.has(name));
         }
+        if (value === null) element.removeAttribute(name);
+        else element.setAttribute(name, value);
         break;
       case 'style':
-        check(name === 'color');
+        check(element.namespaceURI !== svgNS && name === 'color');
         if (value === null) element.style.removeProperty(name);
         else {
-          check(typeof value === 'string' && /^#[0-9a-fA-F]{6}$/.test(value));
+          check(typeof value === 'string' && hexColor.test(value));
           element.style.setProperty(name, value);
         }
         break;

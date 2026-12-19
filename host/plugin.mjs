@@ -54,7 +54,7 @@ async function load(approval, signal) {
   // Only the two encoder forms used by the build and conformance fixtures are valid.
   requireValid(source === JSON.stringify(descriptor) || source === JSON.stringify(descriptor, null, 2) + '\n');
   requireValid(Object.keys(descriptor).length === 8 && descriptor.id === id && descriptor.version === version &&
-    descriptor.abi === '1.2' && descriptor.module === module && descriptor.runtime === runtime &&
+    descriptor.abi === '1.3' && descriptor.module === module && descriptor.runtime === runtime &&
     JSON.stringify(descriptor.imports) === '["jwebmp.emit"]' &&
     JSON.stringify(descriptor.capabilities) === '["ui.render","ui.events"]' &&
     descriptor.assets && Object.getPrototypeOf(descriptor.assets) === Object.prototype);
@@ -92,9 +92,28 @@ export async function mount(root, approval, {signal, timeoutMs = 10000} = {}) {
   });
   let worker, pending, timer, sequence = 0, closed = false;
 
+  const origin = performance.now();
+  const motion = matchMedia('(prefers-reduced-motion: reduce)');
+  let requested = false, suspended = false, frameId = null;
+
+  function cancelFrame() {
+    if (frameId !== null) cancelAnimationFrame(frameId);
+    frameId = null;
+  }
+
+  function schedule() {
+    if (closed || suspended || pending || frameId !== null || !requested) return;
+    frameId = requestAnimationFrame(timestamp => {
+      frameId = null;
+      if (closed || suspended || pending || !requested) return;
+      send('frame', {}, [], timestamp).catch(close);
+    });
+  }
+
   function close() {
     if (closed) return;
     closed = true;
+    cancelFrame();
     clearTimeout(timer);
     signal?.removeEventListener('abort', close);
     observer.disconnect();
@@ -108,14 +127,19 @@ export async function mount(root, approval, {signal, timeoutMs = 10000} = {}) {
     pending = undefined;
   }
 
-  function send(op, payload = {}, transfer = []) {
+  function send(op, payload = {}, transfer = [], timestamp = performance.now()) {
     if (!ownsRoot()) close();
     requireValid(!closed && !pending);
+    cancelFrame();
     return new Promise((resolve, reject) => {
       pending = {resolve, reject};
       timer = setTimeout(close, timeoutMs);
       try {
-        worker.postMessage({instance, seq:++sequence, op, ...payload}, transfer);
+        const elapsed = Math.max(0, Math.floor(timestamp - origin));
+        requireValid(elapsed <= 2147483647);
+        const direction = getComputedStyle(root).direction;
+        worker.postMessage({instance, seq:++sequence, op, elapsed, direction,
+          reduced:motion.matches, ...payload}, transfer);
       } catch {
         close();
       }
@@ -124,13 +148,13 @@ export async function mount(root, approval, {signal, timeoutMs = 10000} = {}) {
 
   // One outstanding dispatch. Queue input while the worker is applying the previous gesture.
   function drain() {
-    if (closed || pending || !queue.length) return;
+    if (closed || suspended || pending || !queue.length) return;
     const event = queue.shift();
     send('event', {event}).catch(close);
   }
 
   function onEvent(event) {
-    if (closed) return;
+    if (closed || suspended) return;
     if (!ownsRoot()) return close();
     const last = queue[queue.length - 1];
     // Only adjacent, unsent edits to the very same registration can supersede each other.
@@ -146,8 +170,21 @@ export async function mount(root, approval, {signal, timeoutMs = 10000} = {}) {
 
   const handle = Object.freeze({
     async update() {
-      requireValid(this === handle && !closed && !pending);
+      requireValid(this === handle && !closed && !suspended && !pending);
       await send('update');
+    },
+    suspend() {
+      requireValid(this === handle && !closed);
+      suspended = true;
+      cancelFrame();
+      container.inert = true;
+    },
+    resume() {
+      requireValid(this === handle && !closed);
+      suspended = false;
+      container.inert = false;
+      drain();
+      schedule();
     },
     dispose() {
       requireValid(this === handle);
@@ -167,7 +204,7 @@ export async function mount(root, approval, {signal, timeoutMs = 10000} = {}) {
       observer.observe(node, {childList:true});
     }
     apply = createRenderer(container, instance, {
-      abi:'1.2', onEvent, signal:controller.signal,
+      abi:'1.3', onEvent, signal:controller.signal,
       hasPendingInput: (target, token) => queue.some(e =>
         e.type === 'input' && e.target === target && e.token === token)
     });
@@ -180,7 +217,7 @@ export async function mount(root, approval, {signal, timeoutMs = 10000} = {}) {
     worker.onmessage = ({data}) => {
       try {
         requireValid(ownsRoot() && pending && data?.instance === instance && data.seq === sequence &&
-          Object.keys(data).length === 3 && Array.isArray(data.batch) && data.batch.length <= 256);
+          Object.keys(data).length === 4 && typeof data.frame === 'boolean' && Array.isArray(data.batch) && data.batch.length <= 256);
         let size = 0;
         for (const raw of data.batch) {
           requireValid(typeof raw === 'string' && raw.length <= 32768);
@@ -193,8 +230,10 @@ export async function mount(root, approval, {signal, timeoutMs = 10000} = {}) {
         clearTimeout(timer);
         const {resolve} = pending;
         pending = undefined;
+        requested = data.frame;
         resolve();
         drain();
+        schedule();
       } catch {
         close();
       }

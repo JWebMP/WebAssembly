@@ -27,7 +27,7 @@ export function checkImports(bytes) {
     [module, name, kind]).sort();
   assert.deepEqual(imports, lock.imports, 'Unapproved Wasm imports');
   // TeaVM exposes the callable JavaScript wrappers via Wasm globals.
-  for (const name of ['main', 'jwebmpDispatch', 'jwebmpEvent']) {
+  for (const name of ['main', 'jwebmpDispatch', 'jwebmpEvent', 'jwebmpEnvironment', 'jwebmpNeedsFrame']) {
     assert(WebAssembly.Module.exports(module).some(e => e.kind === 'global' && e.name === name), name);
   }
 }
@@ -50,7 +50,7 @@ export function assemble(root = 'src/plugin', compiler = 'compiler/target/compil
     return digest(bytes);
   };
   const manifest = {
-    abi: '1.2', id, version,
+    abi: '1.3', id, version,
     module: add('plugin.wasm', compiler),
     runtime: add('plugin.wasm-runtime.js', compiler),
     assets: {}, imports: ['jwebmp.emit'], capabilities: ['ui.render', 'ui.events']

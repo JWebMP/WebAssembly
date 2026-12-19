@@ -4,7 +4,7 @@ Build Java-authored browser plugins with JWebMP and WebAssembly GC. The target i
 
 ## Edit a list in browser Wasm
 
-The [interactive profile](docs/interactive.md) routes real keyboard and pointer input through a dedicated worker to named Java handlers. The sample editor adds names and reverses a keyed list without a page reload. The browser applies the Java patches and manages the native listeners. Worker teardown clears pending input.
+The [interactive profile](docs/interactive.md) routes real keyboard and pointer input through a dedicated worker to named Java handlers. The sample editor adds names and reverses a keyed list without a page reload. The browser applies the Java patches and manages the native listeners. Worker teardown clears pending input. The [visual profile](docs/visual.md) adds a native Web Awesome button and a labelled SVG dial. Java running in Wasm owns the geometry, animation and reduced-motion behavior.
 
 ## Render a tree
 
@@ -30,7 +30,7 @@ npx --no-install playwright install chromium firefox
 
 Use `mvnw.cmd` on Windows. The first build requires access to Maven Central and the timestamped Guiced BOM. The verify phase serves the output on a temporary loopback port. Chromium and Firefox each compare the Wasm mount and keyed update with the JVM reference and the [checked-in fixture](contracts/v1.1/tree.json). In a separate counter instance each browser checks the manifest and file digests, mounts a button, clicks it and compares the full lifecycle with [the expected exchange](contracts/v1/counter.transcript.json). The Java handler changes Count 0 to Count 1. The browser harness supplies the DOM and records the exchange.
 
-The worker checks run two interactive 1.2 packages concurrently and exercise lifecycle, integrity and timeout denials. The generated host worker is separate from the plugin files.
+The worker checks run two interactive 1.3 packages concurrently and exercise lifecycle, integrity and timeout denials. The generated host worker is separate from the plugin files.
 
 Find the resulting package in `compiler/target/package/`. It contains package.json, plugin.wasm, plugin.wasm-runtime.js and assets/en.json. Use only output from a successful verify. To check reproducibility run the same commands in two fresh checkouts of the same revision and compare relative paths and SHA-256 values for all four files. The manifest binds the other three files.
 
