@@ -21,6 +21,16 @@ public final class Editor {
     private final Element first = new Element(Button, "n6").setText("One");
     private Renderer renderer;
     private String header;
+    private String projectionPrefix;
+    private String projected;
+    private String intent;
+
+    String takeIntent() {
+        String result = intent;
+        intent = null;
+        return result;
+    }
+
     private String draft = "";
     private String focus;
     private int changes;
@@ -40,11 +50,15 @@ public final class Editor {
             String candidate = message.substring(0, end) + "\",\"op\":\"";
             if (!message.equals(candidate + "mount\"}")) throw new IllegalArgumentException();
             renderer = Renderer.interactive(message.substring(PREFIX.length(), end));
+            projectionPrefix = "projection|" + message.substring(PREFIX.length(), end) + "|";
             header = candidate;
             rows.add(new Element(ListItem, "n4").add(first));
             rows.add(new Element(ListItem, "n5").setText("Two"));
         } else if (message.equals(header + "update\"}")) {
             first.setText("First");
+        } else if (message.startsWith(projectionPrefix)) {
+            projected = message.substring(projectionPrefix.length());
+            first.setText(projected);
         } else if (message.equals(header + "frame\"}")) {
             if (!dial.running()) return new String[0];
             dial.advance();
@@ -102,6 +116,7 @@ public final class Editor {
             }
             changes++;
             focus = "n9";
+            if (projected != null) intent = "intent|reverse|" + projected;
         }
     }
 }

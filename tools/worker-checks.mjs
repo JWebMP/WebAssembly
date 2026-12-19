@@ -159,6 +159,8 @@ export async function checkWorkers(browser, files) {
         check(!active.size && !roots[0].hasChildNodes(), 'recovery leaked resources');
       });
       await checkInteractions(page);
+      await checkTransport(page);
+      console.log(browser.browserType().name(), 'PASS bounded projections, intent ordering, animation, opt-in and revocation');
       assert.equal(requests.filter(path => path === '/').length, 1, 'interaction reloaded the page');
       console.log(browser.browserType().name(), 'PASS worker pointer, keyboard, ordered edits, focus, input bounds, remount and isolation');
       assert(!requests.some(path => path.startsWith('/packages/') && /\.m?js$/.test(path)));
@@ -276,4 +278,55 @@ async function checkInteractions(page) {
     h.other.dispose();
     h.check(!h.active.size && h.roots.every(root => !root.hasChildNodes()), 'interactive teardown failed');
   });
+}
+
+async function checkTransport(page) {
+  await page.evaluate(async () => {
+    const {open, deny, check, roots} = window.harness;
+    await deny(() => open(0, {onIntent:true}), 'invalid opt-in');
+    const ordinary = await open(0);
+    await deny(() => ordinary.update('unapproved'), 'unapproved projection');
+    ordinary.dispose();
+    const received = window.received = [];
+    const handle = window.projected = await open(0, {onIntent:raw => received.push(raw)});
+    for (const item of [null, {}, '', '\n', '\0', '\ud800', '🌍'.repeat(65537)]) {
+      await deny(() => handle.update(item), 'malformed projection');
+    }
+  });
+  await page.getByRole('button',{name:'Spin',exact:true}).press('Enter',{timeout:5000});
+  await page.evaluate(async () => {
+    const {check, roots} = window.harness;
+    const handle = window.projected;
+    const root = roots[0];
+    const first = handle.update('1|old');
+    const second = handle.update('2|<img>|世界');
+    await Promise.all([first,second]);
+    check(root.querySelector('[data-key="n6"]').textContent === '2|<img>|世界' && !root.querySelector('img'),
+      'projection ordering or escaping failed');
+  });
+  await page.getByRole('button',{name:'Reverse',exact:true}).press('Enter',{timeout:5000});
+  await page.waitForFunction(() => received.length && document.querySelector('main [data-key="n206"]')?.textContent === '270°',
+    null,{timeout:5000});
+  await page.evaluate(async () => {
+    const {open, deny, check, roots, active} = window.harness;
+    check(received.length === 1 && received[0] === 'intent|reverse|2|<img>|世界', 'unexpected intent');
+    projected.dispose();
+    for (let i=0;i<3;i++) {
+      const mount = await open(0,{onIntent:raw => received.push(raw)});
+      const pending = mount.update('3|current');
+      const queued = mount.update('4|stale');
+      mount.dispose();
+      const stopped = await Promise.allSettled([pending, queued]);
+      check(stopped.every(r => r.status === 'rejected'), 'pending projection after dispose');
+      await deny(() => mount.update('stale'),'retired handle');
+      check(!active.size && received.length === 1,'retired callback');
+    }
+  });
+  await page.evaluate(async () => {
+    const mount = await window.harness.open(0,{onIntent:raw => received.push(raw)});
+    await mount.update('x'.repeat(4096));
+  });
+  await page.getByRole('button',{name:'Reverse',exact:true}).press('Enter',{timeout:5000});
+  await page.waitForFunction(() => !window.harness.active.size, null,{timeout:5000});
+  assert.deepEqual(await page.evaluate(() => received), ['intent|reverse|2|<img>|世界']);
 }

@@ -34,3 +34,26 @@ TeaVM 0.16.0 uses dynamic function construction internally. Keep this exception 
 * On sign-out, session suspension, disconnection, revocation or identity change the integrating host must abort and obtain new approval before mounting again. No implicit retries or subscription restoration.
 
 Run the repository wrapper verify command. The worker checks use two independently hashed manifests with different package IDs and the same synthetic tree module. They record file requests and import counts, exercise independent updates and termination, reject mismatched bytes, missing assets, foreign imports, forged and expired handles, invalid replies and stalled workers, and recover with fresh instances. The separate direct browser regression still uses the compiler-pinned fixture glue for comparison. Neither harness exercises App Place or live user data.
+
+## Optional projection and intent transport
+
+A trusted host can enable bidirectional messages for an explicitly approved package by passing a function as `onIntent`. Omit this option for ordinary mounts. A descriptor, package or guest cannot enable it. Pin the adapter and assembled worker together. This extension keeps the same guest exports and import list.
+
+~~~js
+const session = new AbortController();
+const handle = await mount(emptyRoot, approved, {
+  signal: session.signal,
+  onIntent: raw => authorizedBroker.accept(raw, session.signal)
+});
+await handle.update('1|example');
+session.abort();
+~~~
+
+The broker in the example belongs to the application host. It must validate the complete intent schema, operation, resource ownership, revision and actor permissions against the current session before dispatch. A trusted input event provides no service authority. Never include service tokens, private grants or executable code in either message. Only project fields the current viewer may see.
+
+* `update(value)` takes a nonempty well-formed string up to 256 KiB UTF-8 without C0 controls. The worker supplies `projection|<instance>|<value>` to Java. The Java guest checks the instance and its own data format. Bare `update()` keeps the existing lifecycle dispatch.
+* Projection promises resolve after DOM application. User events and projections share a FIFO of at most 64 pending items, with a 1 MiB queued projection budget. Input coalescing cannot skip across projections. One exchange runs at a time. A requested animation frame resumes after queued work. Queue overflow closes the session.
+* In an event response only, the guest may emit one final `intent|<payload>` after its render operations. The complete nonempty-payload record must be well-formed, contain no C0 controls and fit in 4 KiB UTF-8. The worker and adapter both check the envelope. Only the full string reaches the callback. The callback runs after batch validation and can enqueue a projection. The adapter does not wait for asynchronous broker work. The broker must bound its own outstanding requests and reject stale results.
+* Invalid projection arguments reject the call. An illegal guest response or rejected callback terminates the worker. Abort cancels queued work and retires the handle. Abort the host's broker requests and subscriptions using the same signal. Reauthorize before a fresh mount. Use visual suspension only with uninterrupted authority.
+
+Run `./mvnw -B -ntp verify` with the browser dependencies described in the README. The editor test applies two queued projections during dial animation, activates Reverse by keyboard and checks the returned intent. It covers ordinary and unapproved calls, invalid strings, oversized output, teardown and rejected pending projections. No external broker or network import is required.

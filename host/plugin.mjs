@@ -73,9 +73,10 @@ async function load(approval, signal) {
 }
 
 /** The returned object is the capability. Neither instance IDs nor DOM keys confer access. */
-export async function mount(root, approval, {signal, timeoutMs = 10000} = {}) {
+export async function mount(root, approval, {signal, timeoutMs = 10000, onIntent} = {}) {
   requireValid(root?.isConnected && !root.childNodes.length && !mounts.has(root));
   requireValid(Number.isInteger(timeoutMs) && timeoutMs > 0 && timeoutMs <= 30000);
+  requireValid(onIntent === undefined || typeof onIntent === 'function');
   signal?.throwIfAborted();
   // A module declaring one empty struct type requires the Wasm GC type system.
   const probe = new Uint8Array([0,97,115,109,1,0,0,0,1,3,1,95,0]);
@@ -90,6 +91,7 @@ export async function mount(root, approval, {signal, timeoutMs = 10000} = {}) {
       root.childNodes.length === 1 && root.firstChild === container;
   }
   const queue = [];
+  let queuedBytes = 0;
   const observer = new MutationObserver(() => {
     if (!ownsRoot()) close();
   });
@@ -120,6 +122,7 @@ export async function mount(root, approval, {signal, timeoutMs = 10000} = {}) {
     clearTimeout(timer);
     signal?.removeEventListener('abort', close);
     observer.disconnect();
+    for (const item of queue) item.reject?.(new Error('Plugin instance terminated'));
     queue.length = 0;
     controller.abort();
     worker?.terminate();
@@ -135,7 +138,7 @@ export async function mount(root, approval, {signal, timeoutMs = 10000} = {}) {
     requireValid(!closed && !pending);
     cancelFrame();
     return new Promise((resolve, reject) => {
-      pending = {resolve, reject};
+      pending = {resolve, reject, op};
       timer = setTimeout(close, timeoutMs);
       try {
         const elapsed = Math.max(0, Math.floor(timestamp - origin));
@@ -152,8 +155,13 @@ export async function mount(root, approval, {signal, timeoutMs = 10000} = {}) {
   // One outstanding dispatch. Queue input while the worker is applying the previous gesture.
   function drain() {
     if (closed || suspended || pending || !queue.length) return;
-    const event = queue.shift();
-    send('event', {event}).catch(close);
+    const item = queue.shift();
+    if (item.projection !== undefined) {
+      queuedBytes -= item.bytes;
+      send('update', {projection:item.projection}).then(item.resolve, item.reject);
+    } else {
+      send('event', {event:item}).catch(close);
+    }
   }
 
   function onEvent(event) {
@@ -172,9 +180,25 @@ export async function mount(root, approval, {signal, timeoutMs = 10000} = {}) {
   }
 
   const handle = Object.freeze({
-    async update() {
-      requireValid(this === handle && !closed && !suspended && !pending);
-      await send('update');
+    async update(projection) {
+      requireValid(this === handle && !closed && !suspended && ownsRoot());
+      if (projection === undefined) {
+        requireValid(!pending);
+        return send('update');
+      }
+      requireValid(onIntent && typeof projection === 'string' && projection.length > 0 &&
+        projection.length <= 262144 && projection.isWellFormed() && !/[\x00-\x1f]/.test(projection));
+      const bytes = encoder.encode(projection).length;
+      requireValid(bytes <= 262144);
+      if (queue.length >= 64 || queuedBytes + bytes > 1048576) {
+        close();
+        throw new Error('Projection queue full');
+      }
+      return new Promise((resolve, reject) => {
+        queuedBytes += bytes;
+        queue.push({projection, bytes, resolve, reject});
+        drain();
+      });
     },
     suspend() {
       requireValid(this === handle && !closed);
@@ -221,15 +245,28 @@ export async function mount(root, approval, {signal, timeoutMs = 10000} = {}) {
       try {
         requireValid(ownsRoot() && pending && data?.instance === instance && data.seq === sequence &&
           Object.keys(data).length === 4 && typeof data.frame === 'boolean' && Array.isArray(data.batch) && data.batch.length <= 256);
-        let size = 0;
+        let size = 0, intent;
         for (const raw of data.batch) {
           requireValid(typeof raw === 'string' && raw.length <= 32768);
           const length = encoder.encode(raw).length;
           size += length;
           requireValid(length <= 32768 && size <= 1024 * 1024);
-          apply(JSON.parse(raw));
+          requireValid(!intent);
+          if (raw.startsWith('intent|')) {
+            requireValid(onIntent && pending.op === 'event' && !suspended && raw.length > 7 &&
+              length <= 4096 && raw.isWellFormed() && !/[\x00-\x1f]/.test(raw));
+            intent = raw;
+          } else {
+            apply(JSON.parse(raw));
+          }
         }
         requireValid(sequence !== 1 || container.childElementCount > 0);
+        // Dispatch only after all operations validate. The trusted host owns authorization.
+        if (intent) {
+          requireValid(ownsRoot() && !closed && !suspended);
+          Promise.resolve(onIntent(intent)).catch(close);
+          if (closed) return;
+        }
         clearTimeout(timer);
         const {resolve} = pending;
         pending = undefined;
@@ -241,7 +278,7 @@ export async function mount(root, approval, {signal, timeoutMs = 10000} = {}) {
         close();
       }
     };
-    await send('mount', payload, [payload.wasm.buffer]);
+    await send('mount', {...payload, transport:!!onIntent}, [payload.wasm.buffer]);
     return handle;
   } catch (error) {
     close();

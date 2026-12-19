@@ -2,7 +2,7 @@
 
 // Dedicated classic worker. Only the host can send the initial verified buffers.
 const encoder = new TextEncoder();
-let guest, instance, seq = 0, busy = false, batch, size;
+let guest, instance, transport, seq = 0, busy = false, batch, size;
 
 function check(ok) {
   if (!ok) throw new Error('Worker protocol violation');
@@ -62,6 +62,8 @@ self.onmessage = async ({data}) => {
     busy = true;
     if (seq === 0) {
       check(data.op === 'mount' && /^[a-f0-9]{32}$/.test(data.instance));
+      check(typeof data.transport === 'boolean');
+      transport = data.transport;
       instance = data.instance;
       await start(data);
     } else {
@@ -72,7 +74,13 @@ self.onmessage = async ({data}) => {
     guest.exports.jwebmpEnvironment(data.elapsed, data.reduced ? 1 : 0, data.direction);
     batch = [];
     size = 0;
-    if (data.op === 'event') {
+    if (data.projection !== undefined) {
+      const value = data.projection;
+      check(transport && data.op === 'update' && typeof value === 'string' && value.length > 0 &&
+        value.length <= 262144 && value.isWellFormed() && !/[\x00-\x1f]/.test(value) &&
+        encoder.encode(value).length <= 262144);
+      guest.exports.jwebmpDispatch('projection|' + instance + '|' + value);
+    } else if (data.op === 'event') {
       const {target, type, token, value} = data.event;
       check(typeof target === 'string' && /^n[1-9][0-9]{0,5}$/.test(target));
       check(typeof token === 'string' && /^[1-9][0-9]{0,8}$/.test(token));
@@ -81,6 +89,12 @@ self.onmessage = async ({data}) => {
       guest.exports.jwebmpEvent(instance, target, type, token, value);
     } else {
       guest.exports.jwebmpDispatch(JSON.stringify({abi:'1.3', instance, op:data.op}));
+    }
+    for (const [index, raw] of batch.entries()) {
+      if (raw.startsWith('intent|')) {
+        check(transport && data.op === 'event' && index === batch.length - 1 && raw.length > 7 &&
+          raw.isWellFormed() && !/[\x00-\x1f]/.test(raw) && encoder.encode(raw).length <= 4096);
+      }
     }
     self.postMessage({instance, seq:++seq, batch, frame:guest.exports.jwebmpNeedsFrame() === 1});
     batch = undefined;
