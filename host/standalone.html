@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Standalone JWebMP host</title>
+<link rel="stylesheet" href="/wa/styles/themes/default.css">
+<main>
+  <section aria-label="First plugin"><div id="slot0"></div><p id="status0" role="status"></p></section>
+  <section aria-label="Second plugin"><div id="slot1"></div><p id="status1" role="status"></p></section>
+</main>
+<script type="module">
+  import '/wa/components/button/button.js';
+  import {mount} from '/host/plugin.mjs';
+
+  // This test page receives approvals from the harness, never from package content.
+  const sessions = new Map();
+  window.closePlugin = index => {
+    sessions.get(index)?.abort();
+    sessions.delete(index);
+  };
+  window.openPlugin = async (index, approval) => {
+    const root = document.getElementById('slot' + index);
+    const status = document.getElementById('status' + index);
+    window.closePlugin(index);
+    const controller = new AbortController();
+    sessions.set(index, controller);
+    status.textContent = '';
+    try {
+      await mount(root, approval, {signal:controller.signal});
+      return !controller.signal.aborted;
+    } catch {
+      if (sessions.get(index) === controller) {
+        window.closePlugin(index);
+        status.textContent = 'Plugin unavailable';
+      }
+      return false;
+    }
+  };
+</script>
+</html>

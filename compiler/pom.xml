@@ -32,6 +32,19 @@
               <deobfuscator>false</deobfuscator>
             </configuration>
           </execution>
+          <execution>
+            <id>tally</id>
+            <phase>process-classes</phase>
+            <goals><goal>compile</goal><goal>copy-webassembly-gc-runtime</goal></goals>
+            <configuration>
+              <mainClass>com.jwebmp.wasm.Tally</mainClass>
+              <targetType>WEBASSEMBLY_GC</targetType>
+              <targetDirectory>${project.build.directory}/tally</targetDirectory>
+              <targetFileName>plugin.wasm</targetFileName>
+              <runtimeFileName>plugin.wasm-runtime.js</runtimeFileName>
+              <deobfuscator>false</deobfuscator>
+            </configuration>
+          </execution>
         </executions>
       </plugin>
       <plugin>

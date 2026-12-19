@@ -77,6 +77,9 @@ export async function mount(root, approval, {signal, timeoutMs = 10000} = {}) {
   requireValid(root?.isConnected && !root.childNodes.length && !mounts.has(root));
   requireValid(Number.isInteger(timeoutMs) && timeoutMs > 0 && timeoutMs <= 30000);
   signal?.throwIfAborted();
+  // A module declaring one empty struct type requires the Wasm GC type system.
+  const probe = new Uint8Array([0,97,115,109,1,0,0,0,1,3,1,95,0]);
+  requireValid(globalThis.WebAssembly?.validate?.(probe) && typeof Worker === 'function');
   const instance = crypto.randomUUID().replaceAll('-', '');
   const controller = new AbortController();
   const parent = root.parentNode;

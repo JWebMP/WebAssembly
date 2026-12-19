@@ -6,6 +6,7 @@ import { cpSync, mkdtempSync, readFileSync, unlinkSync, writeFileSync } from 'no
 import { delimiter, extname, join } from 'node:path';
 import { chromium, firefox } from 'playwright';
 import Ajv from 'ajv/dist/2020.js';
+import { qualify } from './standalone.mjs';
 import { buildHost } from './build-host.mjs';
 import { checkWorkers } from './worker-checks.mjs';
 import { assemble, checkClasspath, checkImports, stage } from './package.mjs';
@@ -20,7 +21,11 @@ const files = assemble();
 const manifest = JSON.parse(files.get('package.json'));
 assert(validate(manifest), JSON.stringify(validate.errors));
 stage(files, out);
+const tally = assemble('src/tally', 'compiler/target/tally');
+assert(validate(JSON.parse(tally.get('package.json'))), JSON.stringify(validate.errors));
+stage(tally, 'compiler/target/tally-package');
 buildHost();
+await qualify(files, tally);
 
 // Exercise the same admission checks on isolated copies, never mutate the staged package.
 for (const jar of ['angular.jar', 'vertx-core.jar']) {

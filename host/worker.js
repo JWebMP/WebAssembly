@@ -35,8 +35,9 @@ function installImports(imports) {
   };
   const createClass = jso.createClass;
   jso.createClass = (name, ...args) => {
-    check(name === null || name === 'Counter');
-    return createClass(name, ...args);
+    check(name === null || (typeof name === 'string' && /^[A-Z][A-Za-z0-9]{0,63}$/.test(name)));
+    // Do not pass guest-selected identifiers to the runtime's class factory.
+    return createClass(name === null ? null : 'Plugin', ...args);
   };
   const defineStaticMethod = jso.defineStaticMethod;
   jso.defineStaticMethod = (target, name, ...args) => {

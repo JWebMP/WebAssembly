@@ -2,6 +2,8 @@
 
 Build Java-authored browser plugins with JWebMP and WebAssembly GC. The target is a supported alternative rendering backend with a versioned host contract. The Maven build renders a keyed JWebMP tree in browser Wasm GC. Java constructs the components and decides which DOM operations to emit. A host-owned adapter applies those operations. The [worker host](docs/worker-host.md) verifies package bytes, isolates instances and revokes their handles on disposal.
 
+The [standalone consumer guide](docs/standalone.md) covers two separately compiled plugins, replacement in a running host, browser support and failure recovery.
+
 ## Edit a list in browser Wasm
 
 The [interactive profile](docs/interactive.md) routes real keyboard and pointer input through a dedicated worker to named Java handlers. The sample editor adds names and reverses a keyed list without a page reload. The browser applies the Java patches and manages the native listeners. Worker teardown clears pending input. The [visual profile](docs/visual.md) adds a native Web Awesome button and a labelled SVG dial. Java running in Wasm owns the geometry, animation and reduced-motion behavior.
@@ -24,7 +26,7 @@ Use JDK 25, Node 24 and the included Maven 4 wrapper. From the repository root r
 
 ```sh
 npm ci --ignore-scripts
-npx --no-install playwright install chromium firefox
+npx --no-install playwright install chromium firefox webkit
 ./mvnw -B -ntp verify
 ```
 
@@ -32,14 +34,14 @@ Use `mvnw.cmd` on Windows. The first build requires access to Maven Central and 
 
 The worker checks run two interactive 1.3 packages concurrently and exercise lifecycle, integrity and timeout denials. The generated host worker is separate from the plugin files.
 
-Find the resulting package in `compiler/target/package/`. It contains package.json, plugin.wasm, plugin.wasm-runtime.js and assets/en.json. Use only output from a successful verify. To check reproducibility run the same commands in two fresh checkouts of the same revision and compare relative paths and SHA-256 values for all four files. The manifest binds the other three files.
+Find the editor in `compiler/target/package/` and the tally in `compiler/target/tally-package/`. Each contains package.json, plugin.wasm, plugin.wasm-runtime.js and assets/en.json. Use only output from a successful verify. To check reproducibility run the same commands in two fresh checkouts of the same revision and compare relative paths and SHA-256 values for all four files. The manifest binds the other three files.
 
 ## Compiler and trust boundary
 
 * The renderer and guest use JPMS. The guest module has separate JPMS production and test descriptors. The compiler project consumes its JAR. TeaVM core and interop contain split packages and stay off the guest test module path together. The interop JAR has a filename-derived module name.
-* The [compiler lock](tools/teavm-0.16.0.json) records TeaVM 0.16.0 compile dependencies, runtime digest and the exact import inventory including kinds. The only application import is jwebmp.emit. The generated glue exposes main, jwebmpDispatch and jwebmpEvent as callable wrappers over WebAssembly globals. The dispatch input is a string with canonical field order as in the fixture, omitting seq. Java returns operations via emit. The counter fixture accepts one activation shape. The tree fixture accepts mount and update in separate calls.
+* The [compiler lock](tools/teavm-0.16.0.json) records TeaVM 0.16.0 compile dependencies, runtime digest and the exact import inventory including kinds. The only application import is jwebmp.emit. The generated glue exposes main, jwebmpDispatch, jwebmpEvent, jwebmpEnvironment and jwebmpNeedsFrame as callable wrappers over WebAssembly globals. The dispatch input is a string with canonical field order as in the fixture, omitting seq. Java returns operations via emit. The counter fixture accepts one activation shape. The tree fixture accepts mount and update in separate calls.
 * The build rejects unreviewed compiler dependencies, guest class references, embedded JSBody, unexpected package files, missing assets, mismatched glue and foreign Wasm imports. On a failure compare the reported input against the pinned source, restore the matching toolchain or use a fresh checkout. Review compiler upgrades and their import changes explicitly. Never regenerate the lock from untrusted input.
-* This is a local conformance host for trusted build output. TeaVM uses general-purpose JSO helpers. Import checks alone cannot isolate arbitrary code. The isolated worker profile uses trusted builds. Neither harness provides onboarding, remote admission or a permission broker. Browser results cover this package only. No Wheel application, server integration or WASI execution is implied.
+* This is a local conformance host for trusted build output. TeaVM uses general-purpose JSO helpers. Import checks alone cannot isolate arbitrary code. The isolated worker profile uses trusted builds. Neither harness provides onboarding, remote admission or a permission broker. Browser results cover these fixtures only. No Wheel application, server integration or WASI execution is implied.
 
 ## Runtime boundary
 
