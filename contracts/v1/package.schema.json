@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "JWebMP browser package v1.0",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["abi", "id", "version", "module", "runtime", "assets", "imports", "capabilities"],
+  "properties": {
+    "abi": {"const": "1.0"},
+    "id": {"type": "string", "maxLength": 96, "pattern": "^[a-z][a-z0-9]*(?:[.-][a-z0-9]+)*(?![\\s\\S])"},
+    "version": {"type": "string", "maxLength": 48, "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(?![\\s\\S])"},
+    "module": {"$ref": "#/$defs/digest"},
+    "runtime": {"$ref": "#/$defs/digest"},
+    "assets": {
+      "type": "object",
+      "maxProperties": 64,
+      "propertyNames": {"pattern": "^[a-z0-9][a-z0-9_-]{0,63}\\.(json|png|woff2)(?![\\s\\S])"},
+      "additionalProperties": {"$ref": "#/$defs/digest"}
+    },
+    "imports": {"const": ["jwebmp.emit"]},
+    "capabilities": {"const": ["ui.render", "ui.events"]}
+  },
+  "$defs": {
+    "digest": {"type": "string", "pattern": "^[0-9a-f]{64}$", "minLength": 64, "maxLength": 64}
+  }
+}

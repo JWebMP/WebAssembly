@@ -1,0 +1,49 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "JWebMP browser transcript v1.0",
+  "type": "array",
+  "minItems": 2,
+  "maxItems": 256,
+  "items": {
+    "type": "object",
+    "required": ["abi", "instance", "seq", "op"],
+    "properties": {
+      "abi": {"const": "1.0"},
+      "instance": {"type": "string", "pattern": "^[a-f0-9]{32}$", "minLength": 32, "maxLength": 32},
+      "seq": {"type": "integer", "minimum": 1, "maximum": 9007199254740991},
+      "op": {"type": "string"}
+    },
+    "oneOf": [
+      {"properties": {"op": {"enum": ["mount", "suspend", "resume", "dispose"]}}},
+      {
+        "properties": {
+          "op": {"const": "create"},
+          "target": {"$ref": "#/$defs/id"},
+          "parent": {"oneOf": [{"const": "root"}, {"$ref": "#/$defs/id"}]},
+          "tag": {"enum": ["div", "span", "button"]}
+        },
+        "required": ["target", "parent", "tag"]
+      },
+      {
+        "properties": {
+          "op": {"const": "text"},
+          "target": {"$ref": "#/$defs/id"},
+          "value": {"type": "string", "maxLength": 4096}
+        },
+        "required": ["target", "value"]
+      },
+      {
+        "properties": {
+          "op": {"const": "event"},
+          "target": {"$ref": "#/$defs/id"},
+          "type": {"const": "activate"}
+        },
+        "required": ["target", "type"]
+      }
+    ],
+    "unevaluatedProperties": false
+  },
+  "$defs": {
+    "id": {"type": "string", "pattern": "^n[1-9][0-9]{0,5}(?![\\s\\S])"}
+  }
+}

@@ -14,3 +14,5 @@ Build Java-authored browser plugins with JWebMP and WebAssembly GC. The target i
 Use [GuicedEE WebAssembly browser evidence](https://github.com/GuicedEE/WebAssembly/tree/HEAD/browser) as a baseline. Prove the browser path separately from WASI. Compare JVM and Wasm tree output, exercise real browser input and teardown, inspect dependencies and network traces, and report compressed transfer size, cold and warm launch, update latency and retained resources. A compile or static HTML snapshot alone cannot qualify a plugin.
 
 Track progress in [repository issues](https://github.com/JWebMP/WebAssembly/issues). No binaries, published coordinates or browser support claims are included yet.
+
+See the [v1 browser contract and executable fixtures](docs/browser-contract.md) for the current specification and local checks.
